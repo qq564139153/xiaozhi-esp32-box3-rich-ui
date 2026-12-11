@@ -10,7 +10,7 @@
 | 阶段 | 名称 | 产出 | 估算 | 验收门槛 |
 | --- | --- | --- | --- | --- |
 | M0 | 文档基线 | 本目录 5 份文档 + 视觉草图 | 0.5 d | 需求/UI/技术方案评审通过 |
-| M1 | UI 骨架 | 新 Display 类、4 个空场景、状态切换 | 1.5–2 d | 编译通过，能启动/切场景，无上游默认 UI 残留 |
+| M1 | UI 骨架 | 新 Display 类、4 个空场景、状态切换 | 1.5–2 d | 编译通过；实机场景切换待验证 |
 | M2 | 待机 + 时间/天气 | 人物、StandbyActive、Ambient、SNTP、Open-Meteo | 2–3 d | 静置 60 s 切环境模式，时间/天气正确 |
 | M3 | 对话场景 + 触摸 | Listening/Thinking/Speaking、字幕、触摸 | 2–3 d | 语音全链路 UI 正常，点按/打断有效 |
 | M4 | 打磨 + 验证 | 动效、异常、字体、性能、文档 | 1.5–2 d | 24 h 冒烟、构建矩阵、烧录说明 |
@@ -20,7 +20,7 @@
 
 ## 2. 里程碑细节
 
-### M0 文档基线（当前）
+### M0 文档基线（已完成）
 
 - [x] 需求规格 `01-requirements.md`
 - [x] UI/交互规范 `02-ui-spec.md`
@@ -28,28 +28,29 @@
 - [x] 路线图 `04-roadmap.md`
 - [x] 实现任务说明 `05-implementation-brief.md`
 - [x] 场景视觉草图 `mockups/ui-scenes.png`
-- [ ] 用户确认开放问题（城市/触摸/仓库）
-- [ ] 交给 Codex 前，确认基线 commit 与构建环境
+- [x] 用户确认（广州、GT911→TT21100 自动回退、手工合并上游、仓库名）
+- [x] 记录上游 `PROJECT_VER=2.6.0`、`v2.6.0-55-gc2b74ab` 与完整 commit
+- [x] 修复本机 ESP-IDF Python venv / host 编译环境（ESP-IDF v6.1.1）
 
 **退出条件**：用户确认“按此实现”，或把文档交给实现方。
 
-### M1 UI 骨架
+### M1 UI 骨架（源码与构建已完成，实机待验证）
 
 工作项：
 
-1. `Display` 增加 `SetScene/SetTimeInfo/SetWeatherInfo/SetActivationInfo/SetUpgradeProgress/SetNetworkInfo` 空实现。
-2. 新增 `ui_types.h`、`ui_theme.h`。
-3. 新增 `RichUiDisplay`，重写 `SetupUI`，只画背景 + 状态栏 + 4 个空 view。
-4. 板级条件实例化 `RichUiDisplay`。
-5. Kconfig/CMake 接入。
-6. 在 `Application::HandleStateChangedEvent` 注入场景切换。
+1. [x] `Display` 增加 `SetScene/SetTimeInfo/SetWeatherInfo/SetActivationInfo/SetUpgradeProgress/SetNetworkInfo`。
+2. [x] 新增 `ui_types.h`、`ui_theme.h`。
+3. [x] 新增 `RichUiDisplay`，重写 `SetupUI`、状态栏、主题、字幕和场景骨架。
+4. [x] 板级条件实例化 `RichUiDisplay`。
+5. [x] Kconfig/CMake 接入。
+6. [x] 在 `Application::HandleStateChangedEvent` 注入场景切换。
 
 验收：
 
-- `idf.py build` 通过。
-- 串口无 LVGL 断言/空指针。
-- 启动显示 Boot；联网/激活/待机场景能切换。
-- 关闭 `CONFIG_ESP_BOX3_RICH_UI` 仍能编译默认 UI。
+- [x] `idf.py build` 通过（ESP-IDF v6.1.1，`zh-CN` + `wn9_nihaoxiaozhi_tts`）。
+- [x] 关闭 `CONFIG_ESP_BOX3_RICH_UI` 后完整构建通过。
+- [ ] 串口无 LVGL 断言/空指针（需实机）。
+- [ ] 启动显示 Boot；联网/激活/待机场景能切换（需实机）。
 
 ### M2 待机 + 时间/天气
 
@@ -61,7 +62,7 @@
 4. `StandbyService`：1 s 定时器、空闲超时、场景切换。
 5. SNTP + 时区。
 6. `WeatherClient` + Open-Meteo 解析 + WMO 映射。
-7. 天气任务/重试/缓存/网络恢复。
+7. 天气任务/重试/缓存/网络恢复；复用 `NetworkInterface::CreateHttp()`。
 8. 天气图标矢量绘制。
 
 验收：
@@ -80,7 +81,7 @@
 3. Speaking：嘴型、声波、助手字幕（按句累积，协议不提供逐 token 文本）。
 4. 服务端 `emotion` 映射人物表情。
 5. Toast/Alert/错误/升级场景。
-6. 触摸初始化（GT911 P0；TT21100 可选）+ 点击/防抖。
+6. 触摸初始化（GT911 优先，TT21100 自动回退）+ 点击/防抖。
 7. Application 注入 STT→Thinking、激活信息、网络事件。
 8. 场景切换动画/资源释放。
 
@@ -88,7 +89,7 @@
 
 - 唤醒→聆听→思考→回答→待机全链路 UI 正确。
 - 字幕不溢出；打断立即停动画。
-- 点人物/屏幕可开始/停止/打断；天气卡可刷新。
+- 点人物/屏幕可开始/停止/打断；环境模式天气卡只刷新并保持 Ambient。
 - 触摸失败时 BOOT/语音仍可用。
 
 ### M4 打磨 + 验证
@@ -97,7 +98,7 @@
 
 1. 动效调参（呼吸/眨眼/脉冲/声波/粒子）。
 2. 夜间降亮度（可选）。
-3. 字体/主题切换（assets 加载后聊天字体更新）。
+3. 静态文案子集字体生成/覆盖检查，assets 加载后聊天字体更新。
 4. 异常：断网、天气失败、激活失败、升级失败。
 5. 24 h 长稳；内存/帧率记录。
 6. README、构建/烧录/激活文档、已知限制。
@@ -112,7 +113,7 @@
 
 ### M5 发布
 
-- 创建 GitHub 仓库（默认 public，MIT，保留上游 LICENSE）。
+- 创建 GitHub 仓库 `xiaozhi-esp32-box3-rich-ui`（public，MIT，保留上游 LICENSE）。
 - 提交分阶段：docs → skeleton → standby/weather → conversation/touch → polish.
 - 打 tag `v0.1.0-box3-rich-ui`（可选）。
 - Release notes：基线 commit、IDF 版本、已知限制、烧录命令。
@@ -133,7 +134,7 @@
 | SVC-02 | SNTP/时区 | SVC-01 | 0.3 d |
 | SVC-03 | WeatherClient/Open-Meteo | 无 | 1 d |
 | SVC-04 | 天气任务/重试/缓存 | SVC-03 | 0.5 d |
-| TOUCH-01 | GT911 初始化（TT21100 可选） | 板级 | 0.5 d |
+| TOUCH-01 | GT911 + TT21100 自动探测 | 板级 | 0.5 d |
 | TOUCH-02 | 点击/防抖/事件 | TOUCH-01 | 0.5 d |
 | APP-01 | Application 状态/STT/激活/网络钩子 | UI-01 | 0.5 d |
 | QA-01 | 构建矩阵/单测 | 全部 | 0.5 d |
@@ -150,6 +151,7 @@
 | 富 UI=off | 回归上游 | 默认 UI 正常 |
 | 无 assets 分区 | 字体降级 | 静态中文正常，聊天可能缺字 |
 | 断网/弱网 | 可靠性 | 不卡死；恢复行为按 `78/esp-wifi-connect` 实测，必要时补显式重试 |
+| 官方返回更高固件 | 人工同步保护 | 只更新配置/激活；不自动覆盖富 UI |
 
 ## 5. 验收清单（Definition of Done）
 
@@ -159,10 +161,12 @@
 - [ ] 待机人物可见，呼吸/眨眼正常运行。
 - [ ] 60 s 无交互进入环境模式，时间/日期/天气正确。
 - [ ] 唤醒→聆听→思考→回答→待机全链路场景正确。
-- [ ] 回答字幕流式更新，打断立即停止。
+- [ ] 回答字幕按完整句子累积，打断立即停止。
 - [ ] 通知/错误/升级有可读界面。
 - [ ] 触摸点按/天气刷新/防抖有效；失败降级。
 - [ ] 关闭富 UI 可回退默认 UI。
+- [ ] 官方 OTA 配置、服务器时间和激活可用，默认不自动安装官方固件。
+- [ ] `UPSTREAM.md` 与 `PROJECT_VER`、Git describe、完整 commit 一致。
 
 ### 质量
 
@@ -184,8 +188,8 @@
 
 | 风险 | 缓冲 |
 | --- | --- |
-| 触摸批次/坐标不对 | +0.5 d（GT911 为 P0，TT21100 可选后补） |
-| 中文字体/动态字形问题 | +0.5 d（内置 CJK + assets 双路径） |
+| 触摸批次/坐标不对 | +0.5 d（GT911 优先，TT21100 自动回退） |
+| 中文字体/动态字形问题 | +0.5 d（仓库子集字体 + assets 双路径） |
 | LVGL 性能不达标 | +0.5 d（减粒子/降帧/静态化） |
 | IDF 6.1 组件兼容 | +1 d（必要时回退 6.0.2，记录差异） |
 | 官方服务激活问题 | 不占开发时间，文档标注“以官方页面为准” |

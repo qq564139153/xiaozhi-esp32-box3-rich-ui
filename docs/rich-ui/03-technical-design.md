@@ -2,6 +2,7 @@
 
 - 目标代码库：本仓库（`78/xiaozhi-esp32` 的 fork）
 - 基线：`c2b74ab904fb51523f62ff3268f2f90f8482bc72`
+- 上游版本：`PROJECT_VER=2.6.0`，Git describe `v2.6.0-55-gc2b74ab`；同步台账见根目录 `UPSTREAM.md`
 - SDK：ESP-IDF `release/v6.1`（最低 v6.0.1）
 - GUI：LVGL 9.5 / `esp_lvgl_port` 2.9
 - 板卡：`main/boards/espressif/esp32-s3-box-3`
@@ -32,14 +33,14 @@
 | --- | --- | --- |
 | `main/application.cc/.h` | 主事件循环、设备状态机、协议回调 | 在状态切换、STT/TTS、网络事件处注入 UI 事件 |
 | `main/device_state.h` | `DeviceState` 枚举 | 不改 |
-| `main/display/display.h/.cc` | Display 抽象接口 | 增加场景/时间/天气/激活虚函数（默认空实现） |
+| `main/display/display.h/.cc` | Display 抽象接口 | 增加场景、时间、天气、激活、升级、网络和回答活动状态虚函数（默认空实现） |
 | `main/display/lcd_display.*` | 默认 LCD UI | 不改；由 `RichUiDisplay` 覆盖 |
 | `main/display/lvgl_display/*` | LVGL 基础设施、主题、字体、动态字形 | 复用 |
 | `main/boards/espressif/esp32-s3-box-3/esp_box3_board.cc` | BOX-3 板级初始化 | 条件实例化 `RichUiDisplay`；增加触摸初始化 |
 | `main/boards/espressif/esp32-s3-box-3/config.h` | 引脚/屏幕参数 | 增加触摸 INT/复位说明 |
 | `main/Kconfig.projbuild` | 板卡/UI 配置 | 增加富 UI 配置菜单 |
 | `main/CMakeLists.txt` | 源文件/字体/板卡选择 | 条件加入新源文件；BOX-3 字体保持 |
-| `sdkconfig.defaults` | 全局默认 | 增加 LVGL 字体开关 |
+| `main/boards/espressif/esp32-s3-box-3/config.json` / Kconfig | BOX-3 专属默认 | 仅富 UI 路径启用 Montserrat 字号；静态中文字体随富 UI 源文件编译 |
 | `main/assets.cc` | assets 字体/表情加载 | 复用；`SetTextFont` 会触发 `SetTheme`，富 UI 处理 |
 
 ## 3. 目标架构
@@ -249,6 +250,7 @@ public:
     void SetActivationInfo(const UiActivationInfo& info) override;
     void SetUpgradeProgress(int percent, size_t bytes_per_sec) override;
     void SetNetworkInfo(const std::string& ssid, bool connected) override;
+    void SetSpeakingActive(bool active) override;
 
     // 触摸初始化由板级完成探测/创建 handle，Display 负责注册 LVGL indev 与点击逻辑。
     void AttachTouch(esp_lcd_touch_handle_t touch);
@@ -320,6 +322,8 @@ private:
 
 富 UI 重写后这些逻辑不会自动发生。必须在新状态栏里重新实现（或至少：电池图标/充电态 + 低电量提示），否则会静默丢掉 FR-03.5/FR-12.x 的行为。
 
+当前基础版 BOX-3 板级没有覆盖 `Board::GetBatteryLevel()`，默认返回 false，因此状态栏不得无条件画电池；只有接口返回有效数据时才显示。带电池底座需要另行接入监测。
+
 ### 4.6 `main/standby/weather_client.h/.cc`
 ```cpp
 class WeatherClient {
@@ -389,10 +393,11 @@ class Display {
         (void)ssid;
         (void)connected;
     }
+    virtual void SetSpeakingActive(bool active) { (void)active; }
 };
 ```
 
-> 命名统一用 `SetScene`/`SetTimeInfo`/`SetWeatherInfo`/`SetActivationInfo`/`SetUpgradeProgress`/`SetNetworkInfo`；不要用 `UpdateUI` 这种模糊接口。
+> 命名统一用 `SetScene`/`SetTimeInfo`/`SetWeatherInfo`/`SetActivationInfo`/`SetUpgradeProgress`/`SetNetworkInfo`/`SetSpeakingActive`；不要用 `UpdateUI` 这种模糊接口。
 
 ## 6. Application 集成点
 
@@ -464,6 +469,7 @@ StandbyService::GetInstance().OnDeviceStateChanged(new_state);
   - `DismissAlert()`（协议重连）会清 `last_error_message_`，这里也要把场景切回 `kStandbyActive`。
 - `Notifying` 必须显式处理，否则 `StartNotification()` 从 Idle 进入后仍停留在待机场景。
 - `AudioTesting` 复用 Listening 布局。
+- `Alert()` 同时用于激活、升级、资源下载、服务端告警和错误，不能根据状态字符串猜测场景。激活、升级和 `MAIN_EVENT_ERROR` 都必须在各自明确的调用点更新场景。
 
 ### 6.3 STT → Thinking
 
@@ -535,11 +541,38 @@ bool upgrade_success = Ota::Upgrade(url, [this, display](int progress, size_t sp
 
 保留 `SetChatMessage` 用于版本/提示文本，但进度条/百分比读 `SetUpgradeProgress`。
 
+默认 `CONFIG_RICH_UI_MANUAL_UPSTREAM_SYNC=y`。`CheckNewVersion()` 仍执行完整 OTA 查询并应用服务器时间、MQTT/WebSocket、激活信息，但检测到官方新固件时只记录日志并跳过自动下载：
+
+```cpp
+if (ota_->HasNewVersion()) {
+#if CONFIG_RICH_UI_MANUAL_UPSTREAM_SYNC
+    ESP_LOGW(TAG, "Official firmware %s ignored; merge upstream manually",
+             ota_->GetFirmwareVersion().c_str());
+#else
+    if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
+        return;
+    }
+#endif
+}
+```
+
+该配置不改变 OTA 请求、响应或签名协议，只决定是否安装响应中的固件。官方配置、服务器时间、激活和语音服务继续正常工作。
+
 ### 6.7 字幕语义
 
 `tts.sentence_start` 每次发送的是**完整句子**，`SetChatMessage("assistant", text)` 每次**替换**上一句。若 UI 要显示“最近 3 行”，`RichUiDisplay` 必须自己维护一个句子环形缓冲并拼接；协议没有逐 token 的部分文本。
 
-### 6.8 屏幕关闭/电源
+### 6.8 立即停止回答动效
+
+`AbortSpeaking()` 发出协议中止后，真实 `DeviceState` 可能仍短暂停留在 Speaking，直到服务端 `tts.stop`。为了满足“打断时动画立即停止”，在 `Application::AbortSpeaking()` 内同时调用：
+
+```cpp
+Board::GetInstance().GetDisplay()->SetSpeakingActive(false);
+```
+
+`RichUiDisplay` 收到后立即停止嘴型、声波和相关定时器；后续 `SetScene` 仍以状态机为准。
+
+### 6.9 屏幕关闭/电源
 
 BOX-3 当前没有 sleep timer；不要新增自动休眠。保持 `SetPowerSaveLevel(LOW_POWER)` 的 Wi-Fi 省电即可。若未来接电池底座，再单独加策略。
 
@@ -563,7 +596,9 @@ esp_sntp_init();
 
 - `esp_sntp_*` 是当前推荐 API；`sntp_*` 是遗留别名。头文件见 `components/lwip/include/apps/esp_sntp.h`。
 - 在网络连接后也可以再次调用 `esp_sntp_restart()`，加快首次同步。
-- 服务端 OTA 返回 `server_time.timestamp` 时，上游 `Ota::CheckVersion()` 已经 `settimeofday`；SNTP 作为兜底，二者不冲突。
+- 系统时间必须只有一种语义：UTC。`CONFIG_RICH_UI_USE_UTC_SYSTEM_TIME=y` 时，`Ota::CheckVersion()` 把 `server_time.timestamp` 按 UTC 写入，不能再把 `timezone_offset` 加进 `time_t`；`timezone_offset` 只作为显示元数据。
+- SNTP 与 OTA 都写入 UTC，`localtime_r()` 统一应用一次 `CONFIG_RICH_UI_TIMEZONE`。这修复了上游默认行为“先把 offset 加进系统时间”与 POSIX TZ 同时使用时双重偏移的问题。
+- 关闭富 UI 时保留上游原有的 OTA 时间行为，避免影响其他板卡。
 
 ### 7.2 时间有效性
 
@@ -576,6 +611,7 @@ bool valid = (tm.tm_year + 1900) >= 2025;
 
 - 未同步时 UI 显示 `--:--`，不要显示 1970。
 - `UiTimeInfo.weekday` 用 `tm_wday`；中文星期数组 `{"日","一","二","三","四","五","六"}`。
+- 修改 OTA 时间处理后，默认 UI、富 UI 和 SNTP 三条路径都要测试北京/广州时间是否只偏移一次。
 
 ## 8. 天气服务
 
@@ -597,33 +633,32 @@ https://api.open-meteo.com/v1/forecast
 ### 8.2 HTTP
 
 ```cpp
-esp_http_client_config_t cfg = {};
-cfg.url = url.c_str();
-cfg.timeout_ms = 10000;
-cfg.crt_bundle_attach = esp_crt_bundle_attach;
-cfg.buffer_size = 2048;
-cfg.buffer_size_tx = 512;
-auto client = esp_http_client_init(&cfg);
-esp_http_client_set_header(client, "User-Agent", "xiaozhi-box3-rich-ui/1.0");
-esp_http_client_open(client, 0);
-esp_http_client_fetch_headers(client);
-// read loop, cap 8192
-esp_http_client_cleanup(client);
+auto network = Board::GetInstance().GetNetwork();
+auto http = network->CreateHttp(0);
+http->SetTimeout(10000);
+http->SetHeader("User-Agent", "xiaozhi-esp32-box3-rich-ui/1.0");
+auto opened = http->Open("GET", url);
+auto status = http->GetStatusCode();
+auto body = http->ReadAll();  // 响应上限由 WeatherClient 再校验
+http->Close();
 ```
 
-- 需要 `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y`。这是 ESP-IDF 的默认项（不在本仓库 `sdkconfig.defaults` 中）；仓库只额外设了 `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y`，二者是不同选项。
+- 复用 `NetworkInterface::CreateHttp()`，与 OTA、assets 和通知下载使用同一网络抽象及证书配置；不要在富 UI 文件中直接引入 `esp_http_client`。
+- 仍需保留证书 bundle；当前仓库设置了 `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y`。
 - 时间未同步时 HTTPS 可能证书校验失败；先检查时间有效性，或先完成 OTA/SNTP。
 - 失败退避：60 s 后重试；成功 30 min 后刷新；网络恢复立即重试。
 
 ### 8.3 JSON 解析
 
 ```cpp
-cJSON* root = cJSON_ParseWithLength(body.data(), body.size());
-auto current = cJSON_GetObjectItem(root, "current");
-auto daily = cJSON_GetObjectItem(root, "daily");
-float temp = cJSON_GetObjectItem(current, "temperature_2m")->valuedouble;
-int code = cJSON_GetObjectItem(current, "weather_code")->valueint;
-// daily 是数组，取 [0]
+CJsonUniquePtr root(cJSON_ParseWithLength(body.data(), body.size()));
+auto current = cJSON_GetObjectItem(root.get(), "current");
+auto daily = cJSON_GetObjectItem(root.get(), "daily");
+auto temp_json = cJSON_GetObjectItem(current, "temperature_2m");
+auto code_json = cJSON_GetObjectItem(current, "weather_code");
+float temp = cJSON_IsNumber(temp_json) ? temp_json->valuedouble : 0;
+int code = cJSON_IsNumber(code_json) ? code_json->valueint : -1;
+// daily 是数组，先判空/数组类型，再取 [0]
 ```
 
 - 所有 `cJSON_GetObjectItem` 都要判空/类型，避免脏数据崩溃。
@@ -654,7 +689,8 @@ int code = cJSON_GetObjectItem(current, "weather_code")->valueint;
 - I2C：SDA=GPIO8，SCL=GPIO18（与 ES8311/ES7210 共用总线）。
 - INT：GPIO3。
 - RST：与 LCD 共用 GPIO48（`esp_lcd_touch_config_t.rst_gpio_num = GPIO_NUM_NC`，由 LCD reset 一起复位）。
-- 控制器：GT911（0x5D/0x14）为 P0；TT21100（0x24）为可选兼容，实测确认后启用。
+- 控制器：按官方 BSP 顺序先探测 GT911（0x5D/0x14），均失败后探测 TT21100（0x24）。
+- 依据：[ESP-BOX-3 官方硬件概览](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3_cn.md)、[ESP-BSP BOX-3 触摸探测源码](https://github.com/espressif/esp-bsp/blob/master/bsp/esp-box-3/esp-box-3.c)。
 
 ### 9.2 初始化流程
 
@@ -667,16 +703,16 @@ int code = cJSON_GetObjectItem(current, "weather_code")->valueint;
 
 ### 9.3 依赖
 
-`main/idf_component.yml` 已有 `espressif/esp_lcd_touch_gt911: ^1.2.1`；TT21100 需新增：
+`main/idf_component.yml` 已有 `espressif/esp_lcd_touch_gt911: ^1.2.1`；TT21100 新增：
 
 ```yaml
 espressif/esp_lcd_touch_tt21100:
-  version: "^1.2.1"
+  version: "^1"
   rules:
     - if: target in [esp32s3]
 ```
 
-> 若不想引入 TT21100 组件，可只支持 GT911，并在文档标注“TT21100 批次未验证”；公开资料/常见 BSP 以 GT911 为主，TT21100（0x24）作为可选兼容，实测确认后再纳入 P0。
+GT911 和 TT21100 都探测失败时只记录警告并降级，不影响 BOOT/语音。
 
 ### 9.4 事件绑定
 
@@ -687,11 +723,12 @@ espressif/esp_lcd_touch_tt21100:
 static void OnScreenClicked(lv_event_t* e) {
     auto self = static_cast<RichUiDisplay*>(lv_event_get_user_data(e));
     if (!self) return;
-    // 命中测试：天气卡 -> 刷新；否则 ToggleChatState
+    // 命中天气卡时只刷新并重置环境计时；其他区域才退出/切换对话
     lv_point_t p;
     lv_indev_get_point(lv_indev_active(), &p);
     if (self->HitWeatherCard(p)) {
         StandbyService::GetInstance().RefreshWeatherNow();
+        StandbyService::GetInstance().ResetAmbientTimer();
         return;
     }
     Application::GetInstance().ToggleChatState();
@@ -701,6 +738,7 @@ static void OnScreenClicked(lv_event_t* e) {
 - `ToggleChatState()` 已覆盖 idle→开始、listening→停止、speaking→打断，优先复用。
 - 触摸回调运行在 LVGL 任务，`Application::ToggleChatState` 只是设置事件位，线程安全。
 - 天气刷新要防抖（30 s 冷却）。
+- 环境模式内的天气卡点击属于非唤醒交互：刷新并重置空闲计时，但保持 Ambient 场景。
 
 ## 10. 字体与资源
 
@@ -708,22 +746,23 @@ static void OnScreenClicked(lv_event_t* e) {
 
 | 用途 | 字体 | 说明 |
 | --- | --- | --- |
-| 静态中文 | `lv_font_source_han_sans_sc_16_cjk` | LVGL 内置 1000 常用字，避免 assets 未加载时豆腐块 |
+| 静态中文 | `rich_ui_font_16` | 仓库内生成的 16 px 子集，覆盖全部静态 UI 文案 |
 | 数字 | `lv_font_montserrat_12/16/28/48` | 时间/温度 |
 | 聊天/服务端文本 | `current_theme_->text_font()` | assets 后为 Noto CJK common；支持动态字形 |
 | 图标 | `current_theme_->icon_font()` | Wi-Fi/电池等 Material Symbols |
 
-`sdkconfig.defaults` 增加：
+`rich_ui_font_16` 由 `scripts/fonts/generate_rich_ui_font.*` 从集中维护的静态文案字符集生成，生成结果提交到 `main/display/rich_ui/fonts/rich_ui_font_16.c`。生成脚本必须可重复执行，记录 `lv_font_conv` 版本和源字体许可证。
+
+不要全局修改 `sdkconfig.defaults` 打开 CJK 和 Montserrat 字号，以免所有板卡一起增大固件。通过 BOX-3 富 UI 的 Kconfig `select` 或该板卡 variant 的 `sdkconfig_append` 启用：
 
 ```ini
-CONFIG_LV_FONT_SOURCE_HAN_SANS_SC_16_CJK=y
 CONFIG_LV_FONT_MONTSERRAT_12=y
 CONFIG_LV_FONT_MONTSERRAT_16=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_48=y
 ```
 
-> 以上 Kconfig 名称已在 LVGL 9.5.0 的 `Kconfig` 中确认（`LV_FONT_SOURCE_HAN_SANS_SC_16_CJK`、`LV_FONT_MONTSERRAT_12/16/28/48`）。若更换 LVGL 版本导致符号不存在，改用相邻字号或自定义字体。若 `lv_font_source_han_sans_sc_16_cjk` 不可用，用 `lv_font_conv` 生成一个覆盖静态文案的 16 px 子集字体（ASCII + 静态中文字符），聊天仍用主题字体 + 动态字形。
+> LVGL 9.5 的内置 `lv_font_source_han_sans_sc_16_cjk` 不覆盖本 UI 的“嗨、按、雾、连”等字符，因此不作为静态文案字体。聊天仍用主题字体 + 动态字形。
 
 ### 10.2 资源策略
 
@@ -766,17 +805,17 @@ if ESP_BOX3_RICH_UI
 
     config RICH_UI_WEATHER_LATITUDE
         string "Weather latitude"
-        default "39.9042"
+        default "23.1291"
         depends on RICH_UI_WEATHER_ENABLE
 
     config RICH_UI_WEATHER_LONGITUDE
         string "Weather longitude"
-        default "116.4074"
+        default "113.2644"
         depends on RICH_UI_WEATHER_ENABLE
 
     config RICH_UI_WEATHER_CITY
         string "Weather city label"
-        default "北京"
+        default "广州"
         depends on RICH_UI_WEATHER_ENABLE
 
     config RICH_UI_TIMEZONE
@@ -795,8 +834,23 @@ if ESP_BOX3_RICH_UI
         depends on RICH_UI_WEATHER_ENABLE
 
     config RICH_UI_TOUCH_ENABLE
-        bool "Enable BOX-3 touch"
+        bool "Enable BOX-3 touch (GT911, then TT21100 fallback)"
         default y
+
+    config RICH_UI_MANUAL_UPSTREAM_SYNC
+        bool "Keep official config/activation but skip firmware auto-update"
+        default y
+        help
+            Continue using the official OTA endpoint for configuration,
+            activation, server time and transports. Ignore firmware images
+            offered by that endpoint so the custom rich UI is merged manually.
+
+    config RICH_UI_USE_UTC_SYSTEM_TIME
+        bool "Store OTA and SNTP time as UTC"
+        default y
+        help
+            Do not add server_time.timezone_offset to time_t. Apply the
+            configured POSIX timezone once when formatting local time.
 
     config RICH_UI_NIGHT_DIM
         bool "Dim backlight at night"
@@ -822,6 +876,7 @@ if(CONFIG_ESP_BOX3_RICH_UI)
         "display/rich_ui/rich_ui_display.cc"
         "display/rich_ui/avatar.cc"
         "display/rich_ui/weather_icon.cc"
+        "display/rich_ui/fonts/rich_ui_font_16.c"
         "standby/standby_service.cc"
         "standby/weather_client.cc"
     )
@@ -883,6 +938,7 @@ cd esp-idf && ./install.sh esp32s3 && . ./export.sh
 ```
 
 Windows 用 `install.ps1 esp32s3` + `export.ps1`。
+本机已有 `C:\esp\esp-idf` 的 `release/v6.1` 源码，但 IDF Python venv 和 host 编译器尚未就绪；M1 之前必须先修复并记录 `idf.py --version`。
 
 ### 13.2 编译
 
@@ -899,7 +955,8 @@ idf.py build
 或走仓库脚本：
 
 ```bash
-python3 scripts/build.py espressif/esp32-s3-box-3 --name esp-box-3
+python3 scripts/build.py espressif/esp32-s3-box-3 --name esp-box-3 \
+  --language zh-CN --wake-word nihaoxiaozhi
 ```
 
 ### 13.3 烧录
@@ -909,7 +966,7 @@ idf.py -p COMx flash monitor
 ```
 
 - 首次烧录需要包含 assets 分区（默认构建会生成/烧录）。
-- 如果只烧 app，可能没有中文字体/表情资源；富 UI 静态中文仍可用内置 CJK 字体。
+- 如果只烧 app，可能没有聊天字体/表情资源；富 UI 静态中文仍由仓库内置子集字体保证。
 
 ### 13.4 免费服务激活
 
@@ -918,6 +975,7 @@ idf.py -p COMx flash monitor
 3. 控制台添加设备，输入验证码绑定。
 4. 绑定成功后设备自动进入待机；默认使用官方免费 Qwen 实时模型。
 5. 不改 OTA 地址、不需要 API Key、不需要自建服务器。
+6. 官方 OTA 仍返回配置和激活信息，但响应中的固件版本默认跳过；上游代码由人工合并。
 
 > 免费额度/模型以 `xiaozhi.me` 当前政策为准；如果官方调整，设备端无需改代码，只需在控制台配置。
 
@@ -935,7 +993,7 @@ idf.py -p COMx flash monitor
 
 1. 所有 LVGL 写操作必须在 `DisplayLockGuard` 内；`RichUiDisplay` 的 public 方法内部加锁。
 2. 定时器回调不要做 HTTP/文件 IO。
-3. 天气任务栈 ≥ 8 KB；HTTP 客户端用完必须 `esp_http_client_cleanup`。
+3. 天气任务栈 ≥ 8 KB；通过 `NetworkInterface::CreateHttp()` 创建的资源必须调用 `Close()`。
 4. `SetScene` 不要在 LVGL 回调里递归调用；触摸回调用 `Application::Schedule` 或事件位。
 5. 场景切换时先停止旧动画（`lv_anim_delete` / timer stop），再隐藏旧 view。
 
@@ -954,6 +1012,8 @@ idf.py -p COMx flash monitor
 - WMO code → 天气词/kind 映射。
 - Open-Meteo JSON 解析（正常/缺字段/脏数据）。
 - 时间格式化（跨天、星期、无效时间）。
+- 静态字体字符覆盖检查：所有富 UI 静态文案字符必须存在于 `rich_ui_font_16`。
+- OTA UTC 时间与 `CST-8` 本地显示只偏移一次。
 
 ### 15.3 硬件冒烟
 
@@ -961,6 +1021,7 @@ idf.py -p COMx flash monitor
 | --- | --- | --- |
 | 启动 | 上电 | 3 s 内出现 Boot，随后联网/激活 |
 | 激活 | 首次绑定 | 显示验证码，绑定后进待机 |
+| 官方 OTA | 模拟更高官方固件版本 | 配置/激活继续，默认日志提示跳过固件，不覆盖富 UI |
 | 待机 | 静置 60 s | 切环境模式，时间/天气正确 |
 | 唤醒 | 说“你好小智” | ≤ 500 ms 进入聆听 |
 | 对话 | 问天气 | 聆听→思考→回答，字幕正确 |
@@ -970,7 +1031,7 @@ idf.py -p COMx flash monitor
 | 音频测试 | 配网模式长按/按键 | AudioTesting 复用 Listening 布局，不崩溃 |
 | 错误 | 模拟服务端连接失败 | Error 场景出现；恢复后回待机（验证 `last_error_message_` 守卫） |
 | 天气失败 | 断网/改错经纬度 | 显示占位，不崩溃 |
-| 触摸 | 点人物/天气卡 | 开始对话/刷新天气 |
+| 触摸 | 点人物/环境模式天气卡 | 开始对话；天气卡刷新且不退出环境模式 |
 | 长稳 | 24 h | 无看门狗、无泄漏、无花屏 |
 
 ## 16. 风险与取舍
@@ -978,13 +1039,13 @@ idf.py -p COMx flash monitor
 | 风险 | 处理 |
 | --- | --- |
 | `LcdDisplay::SetTheme` 空指针 | 富 UI 重写 `SetTheme`，绝不调用基类实现 |
-| 中文字体缺失 | 内置 CJK 16 px；聊天用主题字体；assets 默认烧录 |
-| 触摸批次差异 | GT911 为 P0；TT21100 可选；失败降级 |
+| 中文字体缺失 | 仓库内生成并校验 16 px 子集字体；聊天用主题字体；assets 默认烧录 |
+| 触摸批次差异 | GT911 优先，TT21100 自动回退；都失败时降级 |
 | LVGL 对象过多 | 场景复用、图标缓存、只创建一次 |
 | 动画掉帧 | 只动画小对象；限制粒子；静态场景停动画 |
 | 天气 HTTPS 失败 | 先校时；证书 bundle；失败退避/旧数据 |
 | 免费服务变化 | 不改协议；文档说明；可切自建服务器 |
-| 上游 rebase | 新文件为主，Application 只加钩子，Kconfig/CMake 改动集中 |
+| 上游 rebase | 新文件为主，Application 只加钩子；`UPSTREAM.md` 记录版本，官方固件默认不自动覆盖 |
 
 ## 17. 文件变更清单（预计）
 
@@ -994,10 +1055,13 @@ idf.py -p COMx flash monitor
 - `main/display/rich_ui/ui_theme.h`
 - `main/display/rich_ui/avatar.h/.cc`
 - `main/display/rich_ui/weather_icon.h/.cc`
+- `main/display/rich_ui/fonts/rich_ui_font_16.c`
 - `main/display/rich_ui/rich_ui_display.h/.cc`
 - `main/standby/weather_client.h/.cc`
 - `main/standby/standby_service.h/.cc`
+- `scripts/fonts/generate_rich_ui_font.*`
 - `docs/rich-ui/*`
+- `UPSTREAM.md`
 
 修改：
 
@@ -1005,10 +1069,11 @@ idf.py -p COMx flash monitor
 - `main/application.cc/.h`
 - `main/boards/espressif/esp32-s3-box-3/esp_box3_board.cc`
 - `main/boards/espressif/esp32-s3-box-3/config.h`
+- `main/boards/espressif/esp32-s3-box-3/config.json`
 - `main/Kconfig.projbuild`
 - `main/CMakeLists.txt`
-- `sdkconfig.defaults`
-- `main/idf_component.yml`（TT21100，可选）
+- `main/ota.cc`
+- `main/idf_component.yml`（TT21100 自动回退）
 - `main/boards/espressif/esp32-s3-box-3/README.md`（构建/激活说明）
 
 ## 18. 编码规范

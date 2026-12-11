@@ -1,14 +1,14 @@
 # ESP32-S3-BOX-3 小智「常驻桌面」富 UI 改造文档
 
-本目录是改造前的需求与设计基线。**先评审文档，再进入编码。**
+本目录是改造的需求与设计基线。M0 已完成，M1 UI 骨架已进入实现与构建验证。
 
 | 文档 | 内容 | 状态 |
 | --- | --- | --- |
-| [01-requirements.md](01-requirements.md) | 背景、目标、功能/非功能需求、验收标准、风险 | 待评审 |
-| [02-ui-spec.md](02-ui-spec.md) | 320×240 屏幕布局、场景、人物、动效、触控、文案 | 待评审 |
-| [03-technical-design.md](03-technical-design.md) | 代码架构、模块、数据结构、线程模型、Kconfig、构建方案 | 待评审 |
-| [04-roadmap.md](04-roadmap.md) | 分阶段实施计划、工作项、测试与交付清单 | 待评审 |
-| [05-implementation-brief.md](05-implementation-brief.md) | **给 Codex / 实现方的任务说明（入口）** | 待执行 |
+| [01-requirements.md](01-requirements.md) | 背景、目标、功能/非功能需求、验收标准、风险 | 已确认 |
+| [02-ui-spec.md](02-ui-spec.md) | 320×240 屏幕布局、场景、人物、动效、触控、文案 | 已确认 |
+| [03-technical-design.md](03-technical-design.md) | 代码架构、模块、数据结构、线程模型、Kconfig、构建方案 | 已复核 |
+| [04-roadmap.md](04-roadmap.md) | 分阶段实施计划、工作项、测试与交付清单 | 已更新 |
+| [05-implementation-brief.md](05-implementation-brief.md) | **给 Codex / 实现方的任务说明（入口）** | 可执行 |
 | [mockups/ui-scenes.png](mockups/ui-scenes.png) | 6 个核心场景的视觉草图（Pillow 生成） | 参考 |
 
 ![UI scenes](mockups/ui-scenes.png)
@@ -21,17 +21,27 @@
 
 在 `78/xiaozhi-esp32` 基础上做一个 **ESP32-S3-BOX-3 专用分支**：保留小智官方免费服务、语音链路和 OTA，新增一套基于 LVGL 9 的「场景化富 UI」——常驻待机人物、无人在场时的时间/天气仪表、聆听/思考/回答动效、触摸交互和通知系统。
 
+## 当前实现进度
+
+- M0 文档基线完成。
+- M1 已落地 `Display` 场景接口、`RichUiDisplay` 骨架、状态栏电池/静音/网络逻辑、Application 状态映射、Kconfig/CMake 和 BOX-3 条件实例化。
+- 富 UI 与关闭富 UI 两种配置均已用 ESP-IDF v6.1.1 完成构建，应用分区余量 34%。
+- 尚未进行实机显示、触摸、音频全链路和 24 小时稳定性验证。
+
 ## 基线
 
 - 上游：`https://github.com/78/xiaozhi-esp32`，基线 commit `c2b74ab904fb51523f62ff3268f2f90f8482bc72`（2026-12-11）
-- 硬件：ESP32-S3-BOX-3，2.4 英寸 320×240 SPI 彩屏，触摸以实机为准（公开资料多为 GT911；TT21100 为可选兼容），ES8311 + ES7210 音频
+- 上游版本：`PROJECT_VER=2.6.0`，Git describe `v2.6.0-55-gc2b74ab`；版本台账见 [`UPSTREAM.md`](../../UPSTREAM.md)
+- 硬件：ESP32-S3-BOX-3，2.4 英寸 320×240 SPI 彩屏；触摸按官方 BSP 顺序优先 GT911，失败后回退 TT21100；ES8311 + ES7210 音频。依据：[官方硬件概览](https://github.com/espressif/esp-box/blob/master/docs/hardware_overview/esp32_s3_box_3/hardware_overview_for_box_3_cn.md)、[ESP-BSP BOX-3 实现](https://github.com/espressif/esp-bsp/blob/master/bsp/esp-box-3/esp-box-3.c)
 - SDK：ESP-IDF `release/v6.1`（最低 v6.0.1）
 - GUI：LVGL 9.5（工程已锁定 `lvgl/lvgl ~9.5.0`）、`esp_lvgl_port ~2.9.0`
 - 服务：小智官方 `xiaozhi.me` 免费服务，默认 OTA `https://api.tenclass.net/xiaozhi/ota/`
+- 默认配置：广州、`CST-8`；官方 OTA 配置/激活保留，官方固件默认不自动覆盖富 UI
 
 ## 重要说明
 
 - 本文档中的天气服务使用 Open-Meteo（免 Key），免费额度与商用条款以官方页面为准。
 - 小智官方免费服务的额度、模型和激活政策可能调整；以 `xiaozhi.me` 当前页面为准。
-- 触摸控制器以实机为准：公开资料与 BSP 常见配置为 GT911；TT21100（0x24）作为可选兼容路径，实测确认后再纳入 P0。代码按 BSP 的方式探测，不在文档阶段写死。
+- 触摸控制器按官方 BSP 方式探测：GT911（0x5D/0x14）优先，TT21100（0x24）回退；两者都失败时不影响 BOOT/语音。
 - 没有人体存在传感器时，「没人」用**空闲超时**判定；后续可接 BOX-3-SENSOR 底座的雷达。
+- 仓库：直接使用已有 public fork [`qq564139153/xiaozhi-esp32-box3-rich-ui`](https://github.com/qq564139153/xiaozhi-esp32-box3-rich-ui)，保留上游 fork 关系与 LICENSE；`78/xiaozhi-esp32` 作为 `upstream` remote。

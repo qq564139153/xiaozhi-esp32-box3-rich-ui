@@ -223,14 +223,14 @@ def view_standby():
     rrect(d, (184, 198, 310, 230), 12, PANEL, STROKE, 1)
     weather_icon(d, 198, 214, 22, "partly")
     text(d, (216, 207), "多云", F16)
-    text(d, (272, 207), "3°", F16N, MINT)
+    text(d, (272, 207), "25°", F16N, MINT)
     return img
 
 
 def view_ambient():
     img = new_scene()
     d = ImageDraw.Draw(img, "RGBA")
-    status_bar(d, city="北京", small_time=False)
+    status_bar(d, city="广州", small_time=False)
     text(d, (16, 36), "21:35", F48N)
     text(d, (16, 102), "12月11日 周四", F16, TEXT2)
     avatar(d, 18, 146, 0.48, "neutral")
@@ -239,11 +239,11 @@ def view_ambient():
     # weather panel
     rrect(d, (196, 34, 308, 218), 20, PANEL, STROKE, 1)
     weather_icon(d, 252, 68, 64, "partly")
-    center_text(d, 252, 106, "3°", F28N, TEXT)
+    center_text(d, 252, 106, "25°", F28N, TEXT)
     center_text(d, 252, 138, "多云", F16, TEXT)
-    center_text(d, 252, 162, "最高 5°", F12, AMBER)
-    center_text(d, 252, 182, "最低 -3°", F12, TEXT2)
-    center_text(d, 252, 200, "湿度 45%", F12, TEXT3)
+    center_text(d, 252, 162, "最高 28°", F12, AMBER)
+    center_text(d, 252, 182, "最低 20°", F12, TEXT2)
+    center_text(d, 252, 200, "湿度 72%", F12, TEXT3)
     text(d, (160, 226), "轻触屏幕 或 说“你好小智”", F12, TEXT3, anchor="ma")
     return img
 
@@ -267,7 +267,7 @@ def view_listening():
     # user bubble
     rrect(d, (14, 176, 306, 228), 16, PANEL, STROKE, 1)
     text(d, (24, 184), "你", F12, MINT)
-    text(d, (24, 202), "今天北京天气怎么样？", F16, TEXT)
+    text(d, (24, 202), "今天广州天气怎么样？", F16, TEXT)
     return img
 
 
@@ -283,7 +283,7 @@ def view_thinking():
         d.ellipse([p(cx - 5), p(124 - 5), p(cx + 5), p(124 + 5)], fill=MINT + (160,))
     rrect(d, (14, 176, 306, 228), 16, PANEL, STROKE, 1)
     text(d, (24, 184), "你", F12, MINT)
-    text(d, (24, 202), "今天北京天气怎么样？", F16, TEXT)
+    text(d, (24, 202), "今天广州天气怎么样？", F16, TEXT)
     return img
 
 
@@ -299,8 +299,8 @@ def view_speaking():
         d.rounded_rectangle([p(x), p(88 - h / 2), p(x + 4), p(88 + h / 2)], radius=p(2), fill=MINT)
     rrect(d, (14, 158, 306, 228), 16, PANEL, STROKE, 1)
     text(d, (24, 166), "小智", F12, TEXT2)
-    text(d, (24, 184), "今天北京多云，最高 5 度，", F16, TEXT)
-    text(d, (24, 206), "最低零下 3 度。", F16, TEXT)
+    text(d, (24, 184), "今天广州多云，最高 28 度，", F16, TEXT)
+    text(d, (24, 206), "最低 20 度。", F16, TEXT)
     return img
 
 
