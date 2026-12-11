@@ -3,6 +3,7 @@
 
 #include "emoji_collection.h"
 #include "text_glyph.h"
+#include "ui_types.h"
 
 #ifndef CONFIG_USE_EMOTE_MESSAGE_STYLE
 #define HAVE_LVGL 1
@@ -49,6 +50,19 @@ public:
     // physical refresh has already completed. Callers are free to ignore the result.
     virtual bool SetEmotion(const char* emotion);
     virtual void SetChatMessage(const char* role, const char* content);
+    virtual void SetScene(UiScene scene) { (void)scene; }
+    virtual void SetTimeInfo(const UiTimeInfo& info) { (void)info; }
+    virtual void SetWeatherInfo(const UiWeatherInfo& info) { (void)info; }
+    virtual void SetActivationInfo(const UiActivationInfo& info) { (void)info; }
+    virtual void SetUpgradeProgress(int percent, size_t bytes_per_sec) {
+        (void)percent;
+        (void)bytes_per_sec;
+    }
+    virtual void SetNetworkInfo(const std::string& ssid, bool connected) {
+        (void)ssid;
+        (void)connected;
+    }
+    virtual void SetSpeakingActive(bool active) { (void)active; }
     // Remove a matching message without clearing newer content, when supported.
     virtual void RemoveChatMessage(const char* role, const char* content) {}
     virtual void ClearChatMessages();

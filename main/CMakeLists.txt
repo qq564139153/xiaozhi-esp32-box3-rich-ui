@@ -71,6 +71,15 @@ if(CONFIG_XIAOZHI_NETWORK_ETHERNET)
 endif()
 list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/boards/common)
 
+if(CONFIG_ESP_BOX3_RICH_UI)
+    list(APPEND SOURCES
+        "display/rich_ui/rich_ui_display.cc"
+    )
+    list(APPEND INCLUDE_DIRS
+        "display/rich_ui"
+    )
+endif()
+
 
 idf_build_get_property(build_components BUILD_COMPONENTS)
 # Function to find component dynamically by pattern

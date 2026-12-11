@@ -967,6 +967,70 @@ choice DISPLAY_STYLE
             || BOARD_TYPE_ESP_SENSAIRSHUTTLE || BOARD_TYPE_STACKCHAN
 endchoice
 
+menuconfig ESP_BOX3_RICH_UI
+    bool "ESP32-S3-BOX-3 rich UI (LVGL scenes)"
+    default y
+    depends on BOARD_TYPE_ESP32_S3_BOX_3 && USE_DEFAULT_MESSAGE_STYLE
+    help
+        Enable the scene-based rich UI for ESP32-S3-BOX-3.
+        Disable to use the upstream default message UI.
+
+if ESP_BOX3_RICH_UI
+    config RICH_UI_WEATHER_ENABLE
+        bool "Enable weather"
+        default y
+
+    config RICH_UI_WEATHER_LATITUDE
+        string "Weather latitude"
+        default "23.1291"
+        depends on RICH_UI_WEATHER_ENABLE
+
+    config RICH_UI_WEATHER_LONGITUDE
+        string "Weather longitude"
+        default "113.2644"
+        depends on RICH_UI_WEATHER_ENABLE
+
+    config RICH_UI_WEATHER_CITY
+        string "Weather city label"
+        default "广州"
+        depends on RICH_UI_WEATHER_ENABLE
+
+    config RICH_UI_TIMEZONE
+        string "POSIX timezone"
+        default "CST-8"
+
+    config RICH_UI_AMBIENT_TIMEOUT_SEC
+        int "Idle seconds before ambient clock"
+        default 60
+        range 10 3600
+
+    config RICH_UI_WEATHER_REFRESH_MIN
+        int "Weather refresh interval (minutes)"
+        default 30
+        range 5 240
+        depends on RICH_UI_WEATHER_ENABLE
+
+    config RICH_UI_TOUCH_ENABLE
+        bool "Enable BOX-3 touch (GT911, then TT21100 fallback)"
+        default y
+
+    config RICH_UI_MANUAL_UPSTREAM_SYNC
+        bool "Keep official activation but skip firmware auto-update"
+        default y
+
+    config RICH_UI_USE_UTC_SYSTEM_TIME
+        bool "Store OTA and SNTP time as UTC"
+        default y
+
+    config RICH_UI_NIGHT_DIM
+        bool "Dim backlight at night"
+        default n
+
+    config RICH_UI_RAIN_SNOW_FX
+        bool "Rain/snow particles in ambient mode"
+        default y
+endif
+
 config JC4827W543_EXTERNAL_AMP
     bool "JC4827W543: external I2S amplifier instead of the on-board NS4168"
     depends on BOARD_TYPE_GUITION_JC4827W543

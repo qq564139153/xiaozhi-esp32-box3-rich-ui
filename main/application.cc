@@ -69,6 +69,7 @@ void Application::Initialize() {
 
     // Setup the display
     auto display = board.GetDisplay();
+    display->SetScene(UiScene::kBoot);
     display->SetupUI();
     // Print board name/version info
     display->SetChatMessage("system", SystemInfo::GetUserAgent().c_str());
@@ -131,10 +132,13 @@ void Application::Initialize() {
 
         switch (event) {
             case NetworkEvent::Scanning:
+                display->SetScene(UiScene::kNetwork);
                 display->ShowNotification(Lang::Strings::SCANNING_WIFI, 30000);
                 xEventGroupSetBits(event_group_, MAIN_EVENT_NETWORK_DISCONNECTED);
                 break;
             case NetworkEvent::Connecting: {
+                display->SetNetworkInfo(data, false);
+                display->SetScene(UiScene::kNetwork);
                 if (data.empty()) {
                     // Cellular network - registering without carrier info yet
                     display->SetStatus(Lang::Strings::REGISTERING_NETWORK);
@@ -148,6 +152,8 @@ void Application::Initialize() {
                 break;
             }
             case NetworkEvent::Connected: {
+                display->SetNetworkInfo(data, true);
+                display->SetScene(UiScene::kNetwork);
                 std::string msg = Lang::Strings::CONNECTED_TO;
                 msg += data;
                 display->ShowNotification(msg.c_str(), 30000);
@@ -155,6 +161,8 @@ void Application::Initialize() {
                 break;
             }
             case NetworkEvent::Disconnected:
+                display->SetNetworkInfo("", false);
+                display->SetScene(UiScene::kNetwork);
                 xEventGroupSetBits(event_group_, MAIN_EVENT_NETWORK_DISCONNECTED);
                 break;
             case NetworkEvent::WifiConfigModeEnter:
@@ -212,6 +220,7 @@ void Application::Run() {
                 StopNotification();
             }
             SetDeviceState(kDeviceStateIdle);
+            Board::GetInstance().GetDisplay()->SetScene(UiScene::kError);
             Alert(Lang::Strings::ERROR, last_error_message_.c_str(), "cancel",
                   Lang::Sounds::OGG_EXCLAMATION);
         }
@@ -703,6 +712,7 @@ void Application::InitializeProtocol() {
                 Schedule([display, message = std::string(text->valuestring),
                           glyphs = std::move(glyphs), bpp]() {
                     display->AddTextGlyphs(glyphs, bpp);
+                    display->SetScene(UiScene::kThinking);
                     display->SetChatMessage("user", message.c_str());
                 });
             }
@@ -775,6 +785,7 @@ void Application::ShowActivationCode(const std::string& code, const std::string&
          digit_sound{'6', Lang::Sounds::OGG_6}, digit_sound{'7', Lang::Sounds::OGG_7},
          digit_sound{'8', Lang::Sounds::OGG_8}, digit_sound{'9', Lang::Sounds::OGG_9}}};
 
+    Board::GetInstance().GetDisplay()->SetActivationInfo({code, message});
     // This sentence uses 9KB of SRAM, so we need to wait for it to finish
     Alert(Lang::Strings::ACTIVATION, message.c_str(), "link", Lang::Sounds::OGG_ACTIVATION);
 
@@ -1041,14 +1052,23 @@ void Application::HandleStateChangedEvent() {
     auto display = board.GetDisplay();
     auto led = board.GetLed();
     led->OnStateChanged();
+    if (new_state != kDeviceStateSpeaking && new_state != kDeviceStateNotifying) {
+        display->SetSpeakingActive(false);
+    }
 
     switch (new_state) {
         case kDeviceStateUnknown:
+            display->SetScene(UiScene::kBoot);
+            break;
+        case kDeviceStateStarting:
+            display->SetScene(UiScene::kBoot);
+            break;
         case kDeviceStateIdle:
             // Keep a just-raised network error visible. SetDeviceState(idle)
             // queues STATE_CHANGED after Alert(), and the idle handler would
             // otherwise wipe the status, emotion, and chat message.
             if (last_error_message_.empty()) {
+                display->SetScene(UiScene::kStandbyActive);
                 display->SetStatus(Lang::Strings::STANDBY);
                 display->ClearChatMessages();  // Clear messages first
                 display->SetEmotion(
@@ -1058,11 +1078,13 @@ void Application::HandleStateChangedEvent() {
             audio_service_.EnableWakeWordDetection(true);
             break;
         case kDeviceStateConnecting:
+            display->SetScene(UiScene::kConnecting);
             display->SetStatus(Lang::Strings::CONNECTING);
             display->SetEmotion("neutral");
             display->SetChatMessage("system", "");
             break;
         case kDeviceStateListening:
+            display->SetScene(UiScene::kListening);
             display->SetStatus(Lang::Strings::LISTENING);
             display->SetEmotion("neutral");
 
@@ -1082,6 +1104,8 @@ void Application::HandleStateChangedEvent() {
             }
             break;
         case kDeviceStateSpeaking:
+            display->SetScene(UiScene::kSpeaking);
+            display->SetSpeakingActive(true);
             display->SetStatus(Lang::Strings::SPEAKING);
 
             if (listening_mode_ != kListeningModeRealtime) {
@@ -1092,13 +1116,24 @@ void Application::HandleStateChangedEvent() {
             audio_service_.ResetDecoder();
             break;
         case kDeviceStateNotifying:
+            display->SetScene(UiScene::kNotifying);
             display->SetStatus(Lang::Strings::SPEAKING);
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
             break;
         case kDeviceStateWifiConfiguring:
+            display->SetScene(UiScene::kNetwork);
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(false);
+            break;
+        case kDeviceStateUpgrading:
+            display->SetScene(UiScene::kUpgrading);
+            break;
+        case kDeviceStateActivating:
+            display->SetScene(UiScene::kActivating);
+            break;
+        case kDeviceStateAudioTesting:
+            display->SetScene(UiScene::kAudioTesting);
             break;
         default:
             // Do nothing
@@ -1293,6 +1328,7 @@ void Application::Schedule(std::function<void()>&& callback) {
 void Application::AbortSpeaking(AbortReason reason) {
     ESP_LOGI(TAG, "Abort speaking");
     aborted_ = true;
+    Board::GetInstance().GetDisplay()->SetSpeakingActive(false);
     if (protocol_) {
         protocol_->SendAbortSpeaking(reason);
     }
@@ -1357,7 +1393,8 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     bool upgrade_success = Ota::Upgrade(upgrade_url, [this, display](int progress, size_t speed) {
         char buffer[32];
         snprintf(buffer, sizeof(buffer), "%d%% %uKB/s", progress, speed / 1024);
-        Schedule([display, message = std::string(buffer)]() {
+        Schedule([display, message = std::string(buffer), progress, speed]() {
+            display->SetUpgradeProgress(progress, speed);
             display->SetChatMessage("system", message.c_str());
         });
     });
