@@ -5,9 +5,11 @@
 #include "audio_codec.h"
 #include "board.h"
 #include "lvgl_display/lvgl_font.h"
+#include "standby/standby_service.h"
 #include "ui_theme.h"
 
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <material_symbols.h>
 
 #include <algorithm>
@@ -21,6 +23,7 @@
 
 LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
 LV_FONT_DECLARE(BUILTIN_ICON_FONT);
+LV_FONT_DECLARE(rich_ui_font_16);
 
 namespace richui {
 namespace {
@@ -52,8 +55,18 @@ RichUiDisplay::~RichUiDisplay() {
     if (notification_timer_ != nullptr) {
         esp_timer_stop(notification_timer_);
     }
+    if (touch_indev_ != nullptr) {
+        lvgl_port_remove_touch(touch_indev_);
+        touch_indev_ = nullptr;
+    }
 
     DisplayLockGuard lock(this);
+    if (ui_timer_ != nullptr) {
+        lv_timer_delete(ui_timer_);
+        ui_timer_ = nullptr;
+    }
+    avatar_.reset();
+    ambient_weather_icon_.reset();
     if (root_ != nullptr) {
         lv_obj_del(root_);
     }
@@ -92,7 +105,7 @@ lv_obj_t* RichUiDisplay::CreateLayer(lv_obj_t* parent) {
 
 lv_obj_t* RichUiDisplay::CreateLabel(lv_obj_t* parent, uint32_t color) {
     lv_obj_t* label = lv_label_create(parent);
-    StyleText(label, color, &BUILTIN_TEXT_FONT);
+    StyleText(label, color, &rich_ui_font_16);
     lv_label_set_text(label, "");
     return label;
 }
@@ -123,9 +136,11 @@ void RichUiDisplay::SetupUI() {
     BuildStatusBar();
     BuildMainView();
     BuildAmbientView();
+    BuildConversationEffects();
     BuildSystemView();
     BuildToast();
     BuildLowBatteryPopup();
+    ui_timer_ = lv_timer_create(UiTimerCallback, 100, this);
     ApplyFonts();
     ApplyScene();
 }
@@ -169,42 +184,48 @@ void RichUiDisplay::BuildStatusBar() {
 }
 
 void RichUiDisplay::BuildAvatar(lv_obj_t* parent) {
-    avatar_body_ = CreateLayer(parent);
-    lv_obj_set_size(avatar_body_, 88, 38);
-    lv_obj_align(avatar_body_, LV_ALIGN_TOP_LEFT, 30, 130);
-    StylePanel(avatar_body_, kPanelRaised, 18);
-    lv_obj_set_style_border_width(avatar_body_, 1, 0);
-    lv_obj_set_style_border_color(avatar_body_, Color(kPanelStroke), 0);
+    avatar_ = std::make_unique<AvatarWidget>();
+    avatar_->Create(parent, 16, 46, 1.0f);
+}
 
-    avatar_head_ = CreateLayer(parent);
-    lv_obj_set_size(avatar_head_, 116, 88);
-    lv_obj_align(avatar_head_, LV_ALIGN_TOP_LEFT, 16, 46);
-    StylePanel(avatar_head_, kPanelRaised, 30);
-    lv_obj_set_style_border_width(avatar_head_, 2, 0);
-    lv_obj_set_style_border_color(avatar_head_, Color(kMint), 0);
-    lv_obj_set_style_shadow_width(avatar_head_, 18, 0);
-    lv_obj_set_style_shadow_color(avatar_head_, Color(kMint), 0);
-    lv_obj_set_style_shadow_opa(avatar_head_, LV_OPA_20, 0);
+void RichUiDisplay::BuildConversationEffects() {
+    pulse_ring_ = CreateLayer(main_view_);
+    lv_obj_set_pos(pulse_ring_, 7, 69);
+    lv_obj_set_size(pulse_ring_, 134, 104);
+    lv_obj_set_style_bg_opa(pulse_ring_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(pulse_ring_, 2, 0);
+    lv_obj_set_style_border_color(pulse_ring_, Color(kIndigo), 0);
+    lv_obj_set_style_radius(pulse_ring_, 34, 0);
+    lv_obj_add_flag(pulse_ring_, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t* antenna = CreateLayer(parent);
-    lv_obj_set_size(antenna, 8, 8);
-    lv_obj_align(antenna, LV_ALIGN_TOP_LEFT, 70, 36);
-    StylePanel(antenna, kMint, LV_RADIUS_CIRCLE);
+    for (int i = 0; i < static_cast<int>(wave_bars_.size()); ++i) {
+        wave_bars_[i] = CreateLayer(main_view_);
+        lv_obj_set_pos(wave_bars_[i], 160 + i * 16, 104);
+        lv_obj_set_size(wave_bars_[i], 7, 12 + (i % 3) * 7);
+        StylePanel(wave_bars_[i], i % 2 == 0 ? kMint : kIndigo, 4);
+        lv_obj_add_flag(wave_bars_[i], LV_OBJ_FLAG_HIDDEN);
+    }
 
-    avatar_left_eye_ = CreateLayer(avatar_head_);
-    lv_obj_set_size(avatar_left_eye_, 12, 16);
-    lv_obj_align(avatar_left_eye_, LV_ALIGN_TOP_LEFT, 30, 30);
-    StylePanel(avatar_left_eye_, kTextPrimary, 6);
+    for (int i = 0; i < static_cast<int>(thinking_dots_.size()); ++i) {
+        thinking_dots_[i] = CreateLayer(main_view_);
+        lv_obj_set_size(thinking_dots_[i], 9, 9);
+        lv_obj_set_pos(thinking_dots_[i], 170 + i * 20, 108);
+        StylePanel(thinking_dots_[i], kTextSecondary, LV_RADIUS_CIRCLE);
+        lv_obj_add_flag(thinking_dots_[i], LV_OBJ_FLAG_HIDDEN);
+    }
+}
 
-    avatar_right_eye_ = CreateLayer(avatar_head_);
-    lv_obj_set_size(avatar_right_eye_, 12, 16);
-    lv_obj_align(avatar_right_eye_, LV_ALIGN_TOP_RIGHT, -30, 30);
-    StylePanel(avatar_right_eye_, kTextPrimary, 6);
-
-    avatar_mouth_ = CreateLayer(avatar_head_);
-    lv_obj_set_size(avatar_mouth_, 34, 8);
-    lv_obj_align(avatar_mouth_, LV_ALIGN_BOTTOM_MID, 0, -16);
-    StylePanel(avatar_mouth_, kMint, 4);
+void RichUiDisplay::BuildWeatherParticles() {
+#if CONFIG_RICH_UI_RAIN_SNOW_FX
+    for (int i = 0; i < static_cast<int>(weather_particles_.size()); ++i) {
+        lv_obj_t* particle = CreateLayer(ambient_view_);
+        lv_obj_set_size(particle, i % 3 == 0 ? 3 : 2, i % 3 == 0 ? 8 : 5);
+        lv_obj_set_pos(particle, 8 + (i * 31) % 168, 15 + (i * 23) % 172);
+        StylePanel(particle, i % 2 == 0 ? kIndigo : kTextSecondary, 2);
+        lv_obj_add_flag(particle, LV_OBJ_FLAG_HIDDEN);
+        weather_particles_[i] = particle;
+    }
+#endif
 }
 
 void RichUiDisplay::BuildMainView() {
@@ -212,6 +233,8 @@ void RichUiDisplay::BuildMainView() {
     lv_obj_set_pos(main_view_, 0, kContentY);
     lv_obj_set_size(main_view_, width_, kContentHeight);
     lv_obj_set_style_bg_opa(main_view_, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(main_view_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(main_view_, GeneralClickEvent, LV_EVENT_CLICKED, this);
 
     BuildAvatar(main_view_);
 
@@ -231,8 +254,8 @@ void RichUiDisplay::BuildMainView() {
     lv_obj_set_style_text_align(main_hint_label_, LV_TEXT_ALIGN_CENTER, 0);
 
     subtitle_box_ = CreateLayer(main_view_);
-    lv_obj_set_pos(subtitle_box_, 10, 154);
-    lv_obj_set_size(subtitle_box_, 300, 44);
+    lv_obj_set_pos(subtitle_box_, 10, 138);
+    lv_obj_set_size(subtitle_box_, 300, 66);
     StylePanel(subtitle_box_, kPanel, 12, LV_OPA_90);
     lv_obj_set_style_border_width(subtitle_box_, 1, 0);
     lv_obj_set_style_border_color(subtitle_box_, Color(kPanelStroke), 0);
@@ -245,7 +268,9 @@ void RichUiDisplay::BuildMainView() {
 
     assistant_text_label_ = CreateLabel(subtitle_box_, kTextPrimary);
     lv_obj_set_width(assistant_text_label_, 288);
-    lv_label_set_long_mode(assistant_text_label_, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(assistant_text_label_, 42);
+    lv_label_set_long_mode(assistant_text_label_, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_line_space(assistant_text_label_, 2, 0);
     lv_obj_align(assistant_text_label_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     lv_obj_add_flag(subtitle_box_, LV_OBJ_FLAG_HIDDEN);
@@ -256,6 +281,8 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_set_pos(ambient_view_, 0, kContentY);
     lv_obj_set_size(ambient_view_, width_, kContentHeight);
     lv_obj_set_style_bg_opa(ambient_view_, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(ambient_view_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ambient_view_, GeneralClickEvent, LV_EVENT_CLICKED, this);
 
     ambient_clock_label_ = CreateLabel(ambient_view_, kTextPrimary);
     lv_obj_set_pos(ambient_clock_label_, 18, 10);
@@ -278,21 +305,33 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_set_style_text_align(ambient_city_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_city_label_, CONFIG_RICH_UI_WEATHER_CITY);
 
-    lv_obj_t* weather_card = CreateLayer(ambient_view_);
-    lv_obj_set_pos(weather_card, 192, 42);
-    lv_obj_set_size(weather_card, 116, 104);
-    StylePanel(weather_card, kPanel, 14, LV_OPA_90);
-    lv_obj_set_style_border_width(weather_card, 1, 0);
-    lv_obj_set_style_border_color(weather_card, Color(kPanelStroke), 0);
+    ambient_weather_card_ = CreateLayer(ambient_view_);
+    lv_obj_set_pos(ambient_weather_card_, 192, 42);
+    lv_obj_set_size(ambient_weather_card_, 116, 104);
+    StylePanel(ambient_weather_card_, kPanel, 14, LV_OPA_90);
+    lv_obj_set_style_border_width(ambient_weather_card_, 1, 0);
+    lv_obj_set_style_border_color(ambient_weather_card_, Color(kPanelStroke), 0);
+    lv_obj_add_flag(ambient_weather_card_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ambient_weather_card_, WeatherCardClickEvent, LV_EVENT_CLICKED, this);
 
-    ambient_weather_label_ = CreateLabel(weather_card, kTextPrimary);
-    lv_obj_set_pos(ambient_weather_label_, 8, 12);
-    lv_obj_set_width(ambient_weather_label_, 100);
+    ambient_weather_icon_ = std::make_unique<WeatherIconWidget>();
+    ambient_weather_icon_->Create(ambient_weather_card_, 30);
+    lv_obj_set_pos(ambient_weather_icon_->root(), 8, 10);
+
+    ambient_weather_label_ = CreateLabel(ambient_weather_card_, kTextPrimary);
+    lv_obj_set_pos(ambient_weather_label_, 42, 10);
+    lv_obj_set_width(ambient_weather_label_, 68);
     lv_obj_set_style_text_align(ambient_weather_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_weather_label_, "--°");
 
-    ambient_range_label_ = CreateLabel(weather_card, kTextSecondary);
-    lv_obj_set_pos(ambient_range_label_, 8, 54);
+    ambient_condition_label_ = CreateLabel(ambient_weather_card_, kTextSecondary);
+    lv_obj_set_pos(ambient_condition_label_, 8, 47);
+    lv_obj_set_width(ambient_condition_label_, 100);
+    lv_obj_set_style_text_align(ambient_condition_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(ambient_condition_label_, "天气 --");
+
+    ambient_range_label_ = CreateLabel(ambient_weather_card_, kTextSecondary);
+    lv_obj_set_pos(ambient_range_label_, 8, 70);
     lv_obj_set_width(ambient_range_label_, 100);
     lv_obj_set_style_text_align(ambient_range_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_range_label_, "-- / --");
@@ -324,6 +363,7 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, 18, -18);
     lv_label_set_text(hint, "Tap weather to refresh");
 
+    BuildWeatherParticles();
     lv_obj_add_flag(ambient_view_, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -417,14 +457,14 @@ void RichUiDisplay::ApplyFonts() {
         }
     }
 
-    const std::vector<lv_obj_t*> labels = {
-        status_label_,       notification_label_,   main_title_label_,      main_detail_label_,
-        main_hint_label_,    user_text_label_,      assistant_text_label_,  ambient_clock_label_,
-        ambient_date_label_, ambient_city_label_,   ambient_weather_label_, ambient_range_label_,
-        system_title_label_, system_message_label_, system_code_label_,     system_progress_label_,
-        low_battery_label_,
+    // Repository-owned static labels use the checked-in 16 px subset. Any
+    // text that can come from the server, Wi-Fi SSID, or user configuration
+    // keeps the runtime theme font so it can receive dynamic CJK glyphs.
+    const std::vector<lv_obj_t*> dynamic_labels = {
+        status_label_,       notification_label_,   user_text_label_,   assistant_text_label_,
+        ambient_city_label_, system_message_label_, system_code_label_, system_progress_label_,
     };
-    for (lv_obj_t* label : labels) {
+    for (lv_obj_t* label : dynamic_labels) {
         if (label != nullptr) {
             lv_obj_set_style_text_font(label, text_font, 0);
         }
@@ -454,6 +494,13 @@ void RichUiDisplay::SetSceneTitle(const char* title, const char* detail, const c
     if (main_hint_label_ != nullptr) {
         lv_label_set_text(main_hint_label_, hint != nullptr ? hint : "");
     }
+}
+
+bool RichUiDisplay::IsCompactScene() const {
+    return scene_ == UiScene::kStandbyActive || scene_ == UiScene::kStandbyAmbient ||
+           scene_ == UiScene::kConnecting || scene_ == UiScene::kListening ||
+           scene_ == UiScene::kThinking || scene_ == UiScene::kSpeaking ||
+           scene_ == UiScene::kNotifying;
 }
 
 void RichUiDisplay::ApplyScene() {
@@ -499,24 +546,35 @@ void RichUiDisplay::ApplyScene() {
         lv_obj_move_foreground(low_battery_popup_);
     }
 
+    if (avatar_ != nullptr) {
+        const bool main_scene = scene_ != UiScene::kStandbyAmbient && scene_ != UiScene::kBoot &&
+                                scene_ != UiScene::kNetwork && scene_ != UiScene::kActivating &&
+                                scene_ != UiScene::kUpgrading && scene_ != UiScene::kError &&
+                                scene_ != UiScene::kAudioTesting;
+        avatar_->SetEnabled(main_scene);
+        avatar_->SetListening(scene_ == UiScene::kListening);
+        avatar_->SetThinking(scene_ == UiScene::kThinking);
+        avatar_->SetSpeaking(speaking_active_ && scene_ == UiScene::kSpeaking);
+    }
+
     switch (scene_) {
         case UiScene::kStandbyActive:
-            SetSceneTitle(Lang::Strings::STANDBY, status_text_.c_str(),
-                          "Press BOOT or say the wake word");
+            SetSceneTitle(Lang::Strings::STANDBY, "你好，我是小智", "按 BOOT 或说「你好小智」");
             break;
         case UiScene::kConnecting:
-            SetSceneTitle(Lang::Strings::CONNECTING, status_text_.c_str(),
-                          "Connecting to the voice service");
+            SetSceneTitle(Lang::Strings::CONNECTING, "正在连接语音服务", "");
             break;
         case UiScene::kListening:
-            SetSceneTitle(Lang::Strings::LISTENING, status_text_.c_str(), "Speak now");
+            SetSceneTitle(Lang::Strings::LISTENING, "请说话", "");
             break;
         case UiScene::kThinking:
-            SetSceneTitle(Lang::Strings::PLEASE_WAIT, status_text_.c_str(), "Preparing the answer");
+            SetSceneTitle("思考中", "正在理解你的问题", "");
             break;
         case UiScene::kSpeaking:
+            SetSceneTitle(Lang::Strings::SPEAKING, "", "");
+            break;
         case UiScene::kNotifying:
-            SetSceneTitle(Lang::Strings::SPEAKING, status_text_.c_str(), "");
+            SetSceneTitle("通知", "", "");
             break;
         default:
             break;
@@ -536,6 +594,14 @@ void RichUiDisplay::ApplyScene() {
     UpdateSubtitleLabels();
     UpdateAmbientLabels();
     UpdateSystemLabels();
+    if (status_label_ != nullptr) {
+        if (IsCompactScene()) {
+            lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    TickEffects();
 }
 
 void RichUiDisplay::SetScene(UiScene scene) {
@@ -582,11 +648,140 @@ void RichUiDisplay::SetNetworkInfo(const std::string& ssid, bool connected) {
 void RichUiDisplay::SetSpeakingActive(bool active) {
     DisplayLockGuard lock(this);
     speaking_active_ = active;
-    if (avatar_mouth_ != nullptr) {
-        lv_obj_set_width(avatar_mouth_, active ? 46 : 34);
-        lv_obj_set_height(avatar_mouth_, active ? 16 : 8);
-        lv_obj_set_style_bg_color(avatar_mouth_, Color(active ? kIndigo : kMint), 0);
+    if (avatar_ != nullptr) {
+        avatar_->SetSpeaking(active);
     }
+}
+
+void RichUiDisplay::AttachTouch(esp_lcd_touch_handle_t touch) {
+    if (touch == nullptr || display_ == nullptr) {
+        return;
+    }
+    touch_ = touch;
+    const lvgl_port_touch_cfg_t touch_config = {
+        .disp = display_,
+        .handle = touch,
+        .scale = {.x = 1.0f, .y = 1.0f},
+    };
+    touch_indev_ = lvgl_port_add_touch(&touch_config);
+    if (touch_indev_ == nullptr) {
+        ESP_LOGE(TAG, "Failed to register LVGL touch input");
+    } else {
+        ESP_LOGI(TAG, "LVGL touch input registered");
+    }
+}
+
+void RichUiDisplay::GeneralClickEvent(lv_event_t* event) {
+    auto* display = static_cast<RichUiDisplay*>(lv_event_get_user_data(event));
+    if (display == nullptr) {
+        return;
+    }
+    const bool ambient = display->scene_ == UiScene::kStandbyAmbient;
+    Application::GetInstance().Schedule([ambient]() {
+        if (ambient) {
+            StandbyService::GetInstance().ExitAmbient();
+        } else {
+            Application::GetInstance().ToggleChatState();
+        }
+    });
+}
+
+void RichUiDisplay::WeatherCardClickEvent(lv_event_t* event) {
+    lv_event_stop_bubbling(event);
+    Application::GetInstance().Schedule(
+        []() { StandbyService::GetInstance().RefreshWeatherNow(); });
+}
+
+void RichUiDisplay::UiTimerCallback(lv_timer_t* timer) {
+    auto* display = static_cast<RichUiDisplay*>(lv_timer_get_user_data(timer));
+    if (display != nullptr) {
+        display->TickEffects();
+    }
+}
+
+void RichUiDisplay::TickEffects() {
+    animation_phase_ = (animation_phase_ + 1) % 20;
+    const bool listening = scene_ == UiScene::kListening;
+    const bool thinking = scene_ == UiScene::kThinking;
+    const bool speaking = scene_ == UiScene::kSpeaking && speaking_active_;
+
+    if (notification_deadline_us_ != 0 && esp_timer_get_time() >= notification_deadline_us_) {
+        notification_deadline_us_ = 0;
+        if (notification_label_ != nullptr) {
+            lv_obj_add_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (status_label_ != nullptr && !IsCompactScene()) {
+            lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (status_label_ != nullptr && IsCompactScene()) {
+        lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    if (pulse_ring_ != nullptr) {
+        if (listening || speaking) {
+            lv_obj_remove_flag(pulse_ring_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_border_color(pulse_ring_, Color(speaking ? kMint : kIndigo), 0);
+            const lv_opa_t opacity = (animation_phase_ % 10 < 5) ? LV_OPA_50 : LV_OPA_10;
+            lv_obj_set_style_border_opa(pulse_ring_, opacity, 0);
+        } else {
+            lv_obj_add_flag(pulse_ring_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    for (int i = 0; i < static_cast<int>(wave_bars_.size()); ++i) {
+        lv_obj_t* bar = wave_bars_[i];
+        if (bar == nullptr) {
+            continue;
+        }
+        if (listening || speaking) {
+            lv_obj_remove_flag(bar, LV_OBJ_FLAG_HIDDEN);
+            int level = (animation_phase_ + i * 4) % 8;
+            int height = 8 + level * 4;
+            lv_obj_set_height(bar, height);
+            lv_obj_set_y(bar, 126 - height);
+        } else {
+            lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    for (int i = 0; i < static_cast<int>(thinking_dots_.size()); ++i) {
+        lv_obj_t* dot = thinking_dots_[i];
+        if (dot == nullptr) {
+            continue;
+        }
+        if (thinking) {
+            lv_obj_remove_flag(dot, LV_OBJ_FLAG_HIDDEN);
+            bool active = (animation_phase_ / 3) % 3 == i;
+            lv_obj_set_style_bg_opa(dot, active ? LV_OPA_COVER : LV_OPA_30, 0);
+        } else {
+            lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+#if CONFIG_RICH_UI_RAIN_SNOW_FX
+    const bool particles =
+        scene_ == UiScene::kStandbyAmbient && weather_.valid &&
+        (weather_.kind == UiWeatherKind::kRain || weather_.kind == UiWeatherKind::kDrizzle ||
+         weather_.kind == UiWeatherKind::kThunder || weather_.kind == UiWeatherKind::kSnow);
+    const bool snow = weather_.kind == UiWeatherKind::kSnow;
+    for (int i = 0; i < static_cast<int>(weather_particles_.size()); ++i) {
+        lv_obj_t* particle = weather_particles_[i];
+        if (particle == nullptr) {
+            continue;
+        }
+        if (!particles) {
+            lv_obj_add_flag(particle, LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        lv_obj_remove_flag(particle, LV_OBJ_FLAG_HIDDEN);
+        int y = (15 + animation_phase_ * (snow ? 3 : 7) + i * 19) % 190;
+        int x = 8 + (i * 31) % 168;
+        lv_obj_set_pos(particle, x, y);
+        lv_obj_set_size(particle, snow ? 4 : 2, snow ? 4 : 8);
+        lv_obj_set_style_bg_color(particle, Color(snow ? kTextPrimary : kIndigo), 0);
+    }
+#endif
 }
 
 void RichUiDisplay::UpdateSubtitleLabels() {
@@ -595,6 +790,28 @@ void RichUiDisplay::UpdateSubtitleLabels() {
     }
     if (assistant_text_label_ != nullptr) {
         lv_label_set_text(assistant_text_label_, assistant_text_.c_str());
+    }
+}
+
+void RichUiDisplay::AppendAssistantSentence(const std::string& sentence) {
+    if (sentence.empty()) {
+        assistant_lines_.clear();
+        assistant_text_.clear();
+        return;
+    }
+    if (!assistant_lines_.empty() && assistant_lines_.back() == sentence) {
+        return;
+    }
+    assistant_lines_.push_back(sentence);
+    while (assistant_lines_.size() > 3) {
+        assistant_lines_.pop_front();
+    }
+    assistant_text_.clear();
+    for (const auto& line : assistant_lines_) {
+        if (!assistant_text_.empty()) {
+            assistant_text_ += "\n";
+        }
+        assistant_text_ += line;
     }
 }
 
@@ -638,13 +855,23 @@ void RichUiDisplay::UpdateAmbientLabels() {
 
     if (ambient_range_label_ != nullptr) {
         if (weather_.valid) {
-            char buffer[28];
-            snprintf(buffer, sizeof(buffer), "%.0f / %.0f", weather_.temperature_min,
-                     weather_.temperature_max);
+            char buffer[36];
+            snprintf(buffer, sizeof(buffer), "%.0f/%.0f  %d%%", weather_.temperature_min,
+                     weather_.temperature_max, weather_.humidity);
             lv_label_set_text(ambient_range_label_, buffer);
         } else {
             lv_label_set_text(ambient_range_label_, "-- / --");
         }
+    }
+
+    if (ambient_condition_label_ != nullptr) {
+        lv_label_set_text(ambient_condition_label_,
+                          weather_.valid ? weather_.condition.c_str() : "天气 --");
+    }
+
+    if (ambient_weather_icon_ != nullptr) {
+        ambient_weather_icon_->SetKind(weather_.valid ? weather_.kind : UiWeatherKind::kUnknown,
+                                       weather_.is_day);
     }
 }
 
@@ -727,9 +954,17 @@ void RichUiDisplay::UpdateSystemLabels() {
 void RichUiDisplay::SetStatus(const char* status) {
     DisplayLockGuard lock(this);
     status_text_ = status != nullptr ? status : "";
+    notification_deadline_us_ = 0;
+    if (notification_label_ != nullptr) {
+        lv_obj_add_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
+    }
     if (status_label_ != nullptr) {
         lv_label_set_text(status_label_, status_text_.c_str());
-        lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+        if (IsCompactScene()) {
+            lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
+        }
     }
     if (scene_ == UiScene::kStandbyActive || scene_ == UiScene::kConnecting ||
         scene_ == UiScene::kListening || scene_ == UiScene::kThinking ||
@@ -755,25 +990,17 @@ void RichUiDisplay::ShowNotification(const char* notification, int duration_ms) 
     lv_obj_remove_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
 
+    // The base-class timer restores status_label_ unconditionally. Rich UI
+    // restores it from TickEffects() only when the active scene needs it.
     esp_timer_stop(notification_timer_);
-    esp_timer_start_once(notification_timer_, static_cast<uint64_t>(duration_ms) * 1000);
+    notification_deadline_us_ = esp_timer_get_time() + static_cast<int64_t>(duration_ms) * 1000;
 }
 
 bool RichUiDisplay::SetEmotion(const char* emotion) {
     DisplayLockGuard lock(this);
     emotion_ = emotion != nullptr ? emotion : "neutral";
-
-    bool happy = emotion_ == "happy" || emotion_ == "laughing" || emotion_ == "funny";
-    bool sad = emotion_ == "sad" || emotion_ == "crying" || emotion_ == "cancel";
-    bool thinking = emotion_ == "thinking";
-    if (avatar_mouth_ != nullptr) {
-        lv_obj_set_width(avatar_mouth_, happy ? 42 : (thinking ? 20 : 34));
-        lv_obj_set_height(avatar_mouth_, thinking ? 6 : 8);
-        lv_obj_set_style_bg_color(avatar_mouth_, Color(sad ? kCoral : kMint), 0);
-    }
-    if (avatar_left_eye_ != nullptr && avatar_right_eye_ != nullptr) {
-        lv_obj_set_height(avatar_left_eye_, emotion_ == "sleepy" ? 4 : 16);
-        lv_obj_set_height(avatar_right_eye_, emotion_ == "sleepy" ? 4 : 16);
+    if (avatar_ != nullptr) {
+        avatar_->SetMood(emotion_);
     }
     return emotion != nullptr && emotion[0] != '\0';
 }
@@ -785,7 +1012,7 @@ void RichUiDisplay::SetChatMessage(const char* role, const char* content) {
     if (role_name == "user") {
         user_text_ = std::move(text);
     } else if (role_name == "assistant") {
-        assistant_text_ = std::move(text);
+        AppendAssistantSentence(text);
     } else if (role_name == "system" && !text.empty()) {
         status_text_ = std::move(text);
         if (status_label_ != nullptr) {
@@ -802,8 +1029,16 @@ void RichUiDisplay::RemoveChatMessage(const char* role, const char* content) {
     std::string text = content != nullptr ? content : "";
     if (role_name == "user" && user_text_ == text) {
         user_text_.clear();
-    } else if (role_name == "assistant" && assistant_text_ == text) {
+    } else if (role_name == "assistant") {
+        assistant_lines_.erase(std::remove(assistant_lines_.begin(), assistant_lines_.end(), text),
+                               assistant_lines_.end());
         assistant_text_.clear();
+        for (const auto& line : assistant_lines_) {
+            if (!assistant_text_.empty()) {
+                assistant_text_ += "\n";
+            }
+            assistant_text_ += line;
+        }
     }
     UpdateSubtitleLabels();
 }
@@ -812,6 +1047,7 @@ void RichUiDisplay::ClearChatMessages() {
     DisplayLockGuard lock(this);
     user_text_.clear();
     assistant_text_.clear();
+    assistant_lines_.clear();
     UpdateSubtitleLabels();
 }
 

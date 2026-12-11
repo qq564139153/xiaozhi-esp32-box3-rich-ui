@@ -9,6 +9,7 @@
 | [03-technical-design.md](03-technical-design.md) | 代码架构、模块、数据结构、线程模型、Kconfig、构建方案 | 已复核 |
 | [04-roadmap.md](04-roadmap.md) | 分阶段实施计划、工作项、测试与交付清单 | 已更新 |
 | [05-implementation-brief.md](05-implementation-brief.md) | **给 Codex / 实现方的任务说明（入口）** | 可执行 |
+| [06-acceptance.md](06-acceptance.md) | 构建、烧录、实机日志和待验收项 | 持续更新 |
 | [mockups/ui-scenes.png](mockups/ui-scenes.png) | 6 个核心场景的视觉草图（Pillow 生成） | 参考 |
 
 ![UI scenes](mockups/ui-scenes.png)
@@ -25,8 +26,11 @@
 
 - M0 文档基线完成。
 - M1 已落地 `Display` 场景接口、`RichUiDisplay` 骨架、状态栏电池/静音/网络逻辑、Application 状态映射、Kconfig/CMake 和 BOX-3 条件实例化。
-- 富 UI 与关闭富 UI 两种配置均已用 ESP-IDF v6.1.1 完成构建，应用分区余量 34%。
-- 尚未进行实机显示、触摸、音频全链路和 24 小时稳定性验证。
+- M2 已落地 SNTP/广州 Open-Meteo 天气、60 秒环境模式、人物呼吸/眨眼和矢量天气图标；实机时间、天气和官方服务验证通过。
+- M3 已落地 Listening/Thinking/Speaking 动效、三句字幕缓存、GT911/TT21100 自动探测、LVGL 触摸输入和环境模式点击退出。
+- M4 已加入 16 px Noto CJK 静态子集、官方固件自动覆盖保护和富 UI 开/关构建矩阵。
+- 最新富 UI 固件应用大小 `0x2A58F0`，应用分区余量 33%；实机 GT911、语音全链路、官方 OTA/MQTT 和天气请求均通过。
+- 仍待完成：触摸坐标方向的逐角点人工确认、24 小时稳定性、内存/刷新性能长测，以及设备重新接回后的最终视觉验收。
 
 ## 基线
 

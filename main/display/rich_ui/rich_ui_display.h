@@ -1,12 +1,18 @@
 #pragma once
 
+#include "avatar.h"
 #include "lcd_display.h"
 #include "ui_types.h"
+#include "weather_icon.h"
 
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
+#include <esp_lcd_touch.h>
+#include <esp_lvgl_port.h>
 #include <lvgl.h>
 
+#include <array>
+#include <deque>
 #include <memory>
 #include <string>
 
@@ -27,6 +33,7 @@ public:
     void SetUpgradeProgress(int percent, size_t bytes_per_sec) override;
     void SetNetworkInfo(const std::string& ssid, bool connected) override;
     void SetSpeakingActive(bool active) override;
+    void AttachTouch(esp_lcd_touch_handle_t touch);
 
     void SetStatus(const char* status) override;
     void ShowNotification(const char* notification, int duration_ms = 3000) override;
@@ -49,14 +56,22 @@ private:
     void BuildToast();
     void BuildLowBatteryPopup();
     void BuildAvatar(lv_obj_t* parent);
+    void BuildConversationEffects();
+    void BuildWeatherParticles();
     void ApplyScene();
     void ApplyFonts();
     void UpdateSubtitleLabels();
     void UpdateAmbientLabels();
     void UpdateSystemLabels();
+    void TickEffects();
+    bool IsCompactScene() const;
+    void AppendAssistantSentence(const std::string& sentence);
     lv_obj_t* CreateLayer(lv_obj_t* parent);
     lv_obj_t* CreateLabel(lv_obj_t* parent, uint32_t color);
     void SetSceneTitle(const char* title, const char* detail, const char* hint);
+    static void GeneralClickEvent(lv_event_t* event);
+    static void WeatherCardClickEvent(lv_event_t* event);
+    static void UiTimerCallback(lv_timer_t* timer);
 
     lv_obj_t* root_ = nullptr;
     lv_obj_t* main_view_ = nullptr;
@@ -65,11 +80,11 @@ private:
     lv_obj_t* status_bar_ = nullptr;
     lv_obj_t* toast_ = nullptr;
 
-    lv_obj_t* avatar_body_ = nullptr;
-    lv_obj_t* avatar_head_ = nullptr;
-    lv_obj_t* avatar_left_eye_ = nullptr;
-    lv_obj_t* avatar_right_eye_ = nullptr;
-    lv_obj_t* avatar_mouth_ = nullptr;
+    std::unique_ptr<AvatarWidget> avatar_;
+    std::unique_ptr<WeatherIconWidget> ambient_weather_icon_;
+    esp_lcd_touch_handle_t touch_ = nullptr;
+    lv_indev_t* touch_indev_ = nullptr;
+    lv_timer_t* ui_timer_ = nullptr;
 
     lv_obj_t* main_title_label_ = nullptr;
     lv_obj_t* main_detail_label_ = nullptr;
@@ -77,13 +92,19 @@ private:
     lv_obj_t* subtitle_box_ = nullptr;
     lv_obj_t* user_text_label_ = nullptr;
     lv_obj_t* assistant_text_label_ = nullptr;
+    lv_obj_t* pulse_ring_ = nullptr;
+    std::array<lv_obj_t*, 5> wave_bars_{};
+    std::array<lv_obj_t*, 3> thinking_dots_{};
 
     lv_obj_t* ambient_clock_label_ = nullptr;
     lv_obj_t* ambient_date_label_ = nullptr;
     lv_obj_t* ambient_city_label_ = nullptr;
+    lv_obj_t* ambient_condition_label_ = nullptr;
     lv_obj_t* ambient_weather_label_ = nullptr;
     lv_obj_t* ambient_range_label_ = nullptr;
     lv_obj_t* ambient_mini_avatar_ = nullptr;
+    lv_obj_t* ambient_weather_card_ = nullptr;
+    std::array<lv_obj_t*, 12> weather_particles_{};
 
     lv_obj_t* system_icon_label_ = nullptr;
     lv_obj_t* system_title_label_ = nullptr;
@@ -100,6 +121,7 @@ private:
     std::string notification_text_;
     std::string user_text_;
     std::string assistant_text_;
+    std::deque<std::string> assistant_lines_;
     std::string emotion_ = "neutral";
     std::string network_ssid_;
     bool network_connected_ = false;
@@ -107,6 +129,8 @@ private:
     bool subtitle_hidden_ = false;
     int upgrade_percent_ = -1;
     size_t upgrade_speed_ = 0;
+    int animation_phase_ = 0;
+    int64_t notification_deadline_us_ = 0;
 };
 
 }  // namespace richui

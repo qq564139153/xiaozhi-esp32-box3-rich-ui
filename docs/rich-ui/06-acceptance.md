@@ -1,0 +1,71 @@
+# 06 构建与实机验收记录
+
+记录日期：2026-12-12（Asia/Shanghai）
+
+## 基线
+
+| 项目 | 值 |
+| --- | --- |
+| 上游基线 | `c2b74ab904fb51523f62ff3268f2f90f8482bc72` |
+| `PROJECT_VER` | `2.6.0` |
+| ESP-IDF | `v6.1.1` |
+| LVGL | `9.5.0` |
+| `esp_lvgl_port` | `2.9.3` |
+| 板卡构建名 | `esp-box-3` |
+| 语言 / 唤醒词 | `zh-CN` / `wn9_nihaoxiaozhi_tts` |
+
+## 构建矩阵
+
+| 配置 | 结果 | 应用大小 | 应用分区余量 |
+| --- | --- | --- | --- |
+| 富 UI 开启 | 通过 | `0x2A58F0` | 33% |
+| 富 UI 关闭（临时回归配置） | 通过 | `0x296420` | 34% |
+
+富 UI 关闭时使用默认 `LcdDisplay` 路径；临时回归配置未提交。默认构建仍保持
+`CONFIG_ESP_BOX3_RICH_UI=y`。
+
+## 烧录与启动
+
+COM4 烧录结果：
+
+- bootloader、分区表、OTA data、assets 和 app 均完成写入与哈希校验。
+- 启动检测到 `GT911 touch at 0x14`。
+- GT911 初始化成功后注册 LVGL 触摸输入。
+- SNTP 使用 `CST-8`。
+- 官方 OTA `api.tenclass.net` 返回当前版本最新，MQTT 激活完成。
+- 唤醒词模型加载为 `wn9_nihaoxiaozhi_tts`。
+
+Open-Meteo 广州天气实测：
+
+```text
+WeatherClient: Weather updated: 13.7 C, code=51, humidity=84%
+```
+
+语音链路实测：
+
+- `idle -> connecting -> listening -> speaking -> listening` 状态正常。
+- 用户语音识别、服务端回答、音量和亮度 MCP 调用均成功。
+- 唤醒词、AEC、音频编解码保持可用。
+
+## 缺陷修复验证
+
+- “聆听中...”不再同时占用顶部状态栏、场景标题和详情；顶部状态在对话场景隐藏。
+- Listening 显示“聆听中... / 请说话”，Thinking 显示“思考中 / 正在理解你的问题”。
+- 通知定时结束后的状态恢复改由富 UI 控制，不会再无条件恢复重复的顶部状态文字。
+- 静态中文改用仓库内 16 px Noto CJK 子集，运行时聊天仍使用主题 CJK 字体。
+- 官方新固件只记录提示，不再自动覆盖富 UI 固件；激活和官方配置同步保留。
+
+## 测试说明
+
+`python -m unittest discover -s scripts/tests -v` 共运行 185 项。当前 Windows
+环境出现 11 项基础设施错误，原因是临时目录文件被占用、缺少项目使用的 host
+C/C++ 工具链，以及系统 Git 不支持测试所需的 `git init -b` 用法；这些错误与本
+次显示/待机模块无关。针对 BOX-3 的富 UI 开、关两条 ESP-IDF 实机构建均通过。
+
+## 待实机验收
+
+- 触摸四角与中心坐标方向，确认 GT911 无需额外镜像。
+- 环境模式点击退出、天气卡刷新并保持环境模式。
+- Listening/Thinking/Speaking 环与声波柱目视检查。
+- 雨雪粒子仅在对应天气显示。
+- 连续 24 小时运行、堆内存曲线、刷新帧率和自动重连。

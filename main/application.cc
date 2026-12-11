@@ -8,6 +8,9 @@
 #include "mcp_server.h"
 #include "mqtt_protocol.h"
 #include "settings.h"
+#if CONFIG_ESP_BOX3_RICH_UI
+#include "standby/standby_service.h"
+#endif
 #include "system_info.h"
 #include "text_glyph_payload.h"
 #include "websocket_protocol.h"
@@ -71,6 +74,9 @@ void Application::Initialize() {
     auto display = board.GetDisplay();
     display->SetScene(UiScene::kBoot);
     display->SetupUI();
+#if CONFIG_ESP_BOX3_RICH_UI
+    StandbyService::GetInstance().Initialize(display);
+#endif
     // Print board name/version info
     display->SetChatMessage("system", SystemInfo::GetUserAgent().c_str());
 
@@ -325,6 +331,9 @@ void Application::Run() {
 
 void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
+#if CONFIG_ESP_BOX3_RICH_UI
+    StandbyService::GetInstance().OnNetworkConnected();
+#endif
     auto state = GetDeviceState();
 
     if (state == kDeviceStateStarting || state == kDeviceStateWifiConfiguring) {
@@ -351,6 +360,9 @@ void Application::HandleNetworkConnectedEvent() {
 }
 
 void Application::HandleNetworkDisconnectedEvent() {
+#if CONFIG_ESP_BOX3_RICH_UI
+    StandbyService::GetInstance().OnNetworkDisconnected();
+#endif
     // Close current conversation when network disconnected
     auto state = GetDeviceState();
     if (state == kDeviceStateNotifying) {
@@ -538,12 +550,21 @@ void Application::CheckNewVersion() {
         retry_count = 0;
         retry_delay = 10;  // Reset retry delay
 
+#if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_MANUAL_UPSTREAM_SYNC
+        if (ota_->HasNewVersion()) {
+            ESP_LOGW(TAG,
+                     "Official firmware %s is available, but automatic installation is disabled "
+                     "for the rich UI build; merge upstream changes manually",
+                     ota_->GetFirmwareVersion().c_str());
+        }
+#else
         if (ota_->HasNewVersion()) {
             if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
                 return;  // This line will never be reached after reboot
             }
             // If upgrade failed, continue to normal operation
         }
+#endif
 
         // No new version, mark the current version as valid
         ota_->MarkCurrentVersionValid();
@@ -1139,6 +1160,10 @@ void Application::HandleStateChangedEvent() {
             // Do nothing
             break;
     }
+
+#if CONFIG_ESP_BOX3_RICH_UI
+    StandbyService::GetInstance().OnDeviceStateChanged(new_state);
+#endif
 }
 
 void Application::ShowStartupWakeWordHint() {

@@ -15,6 +15,10 @@
 #include <driver/spi_common.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_log.h>
+#if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
+#include <esp_lcd_touch_gt911.h>
+#include <esp_lcd_touch_tt21100.h>
+#endif
 
 #define TAG "EspBox3Board"
 
@@ -50,6 +54,10 @@ private:
     i2c_master_bus_handle_t i2c_bus_;
     Button boot_button_;
     Display* display_;
+#if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
+    esp_lcd_panel_io_handle_t touch_io_ = nullptr;
+    esp_lcd_touch_handle_t touch_ = nullptr;
+#endif
 
     void InitializeI2c() {
         // Initialize I2C peripheral
@@ -99,6 +107,62 @@ private:
         });
 #endif
     }
+
+#if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
+    void InitializeTouch() {
+        esp_lcd_panel_io_i2c_config_t touch_io_config = {};
+        bool is_tt21100 = false;
+
+        if (i2c_master_probe(i2c_bus_, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS, 100) == ESP_OK) {
+            touch_io_config = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
+            ESP_LOGI(TAG, "Detected GT911 touch at 0x%02X", ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS);
+        } else if (i2c_master_probe(i2c_bus_, ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP, 100) ==
+                   ESP_OK) {
+            touch_io_config = ESP_LCD_TOUCH_IO_I2C_GT911_CONFIG();
+            touch_io_config.dev_addr = ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP;
+            ESP_LOGI(TAG, "Detected GT911 touch at 0x%02X",
+                     ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP);
+        } else if (i2c_master_probe(i2c_bus_, ESP_LCD_TOUCH_IO_I2C_TT21100_ADDRESS, 100) ==
+                   ESP_OK) {
+            touch_io_config = ESP_LCD_TOUCH_IO_I2C_TT21100_CONFIG();
+            is_tt21100 = true;
+            ESP_LOGI(TAG, "Detected TT21100 touch at 0x%02X", ESP_LCD_TOUCH_IO_I2C_TT21100_ADDRESS);
+        } else {
+            ESP_LOGW(TAG, "No supported touch controller detected");
+            return;
+        }
+
+        esp_err_t err = esp_lcd_new_panel_io_i2c(i2c_bus_, &touch_io_config, &touch_io_);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to create touch panel IO: %s", esp_err_to_name(err));
+            return;
+        }
+
+        esp_lcd_touch_config_t touch_config = {};
+        touch_config.x_max = DISPLAY_WIDTH;
+        touch_config.y_max = DISPLAY_HEIGHT;
+        touch_config.rst_gpio_num = GPIO_NUM_NC;
+        touch_config.int_gpio_num = GPIO_NUM_3;
+        touch_config.levels.reset = 0;
+        touch_config.levels.interrupt = 0;
+        touch_config.flags.mirror_x = is_tt21100;
+
+        if (is_tt21100) {
+            err = esp_lcd_touch_new_i2c_tt21100(touch_io_, &touch_config, &touch_);
+        } else {
+            err = esp_lcd_touch_new_i2c_gt911(touch_io_, &touch_config, &touch_);
+        }
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Touch initialization failed: %s", esp_err_to_name(err));
+            esp_lcd_panel_io_del(touch_io_);
+            touch_io_ = nullptr;
+            touch_ = nullptr;
+            return;
+        }
+
+        static_cast<richui::RichUiDisplay*>(display_)->AttachTouch(touch_);
+    }
+#endif
 
     void InitializeIli9341Display() {
         esp_lcd_panel_io_handle_t panel_io = nullptr;
@@ -156,6 +220,9 @@ public:
         InitializeI2c();
         InitializeSpi();
         InitializeIli9341Display();
+#if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
+        InitializeTouch();
+#endif
         InitializeButtons();
         GetBacklight()->RestoreBrightness();
     }
