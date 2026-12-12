@@ -9,6 +9,7 @@
 #include "mqtt_protocol.h"
 #include "settings.h"
 #if CONFIG_ESP_BOX3_RICH_UI
+#include "standby/snapshot_server.h"
 #include "standby/standby_service.h"
 #endif
 #include "system_info.h"
@@ -333,6 +334,7 @@ void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
 #if CONFIG_ESP_BOX3_RICH_UI
     StandbyService::GetInstance().OnNetworkConnected();
+    SnapshotServer::GetInstance().Start(Board::GetInstance().GetDisplay());
 #endif
     auto state = GetDeviceState();
 

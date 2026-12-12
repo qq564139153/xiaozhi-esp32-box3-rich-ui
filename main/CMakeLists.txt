@@ -77,6 +77,7 @@ if(CONFIG_ESP_BOX3_RICH_UI)
         "display/rich_ui/rich_ui_display.cc"
         "display/rich_ui/rich_ui_font_16.c"
         "display/rich_ui/weather_icon.cc"
+        "standby/snapshot_server.cc"
         "standby/standby_service.cc"
         "standby/weather_client.cc"
     )
@@ -1246,6 +1247,7 @@ idf_component_register(SRCS ${SOURCES}
                         esp_driver_jpeg
                         esp_driver_ppa
                         esp_driver_tsens
+                        esp_http_server
                         esp_app_format
                         app_update
                         http_parser

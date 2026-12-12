@@ -1014,6 +1014,14 @@ if ESP_BOX3_RICH_UI
         bool "Enable BOX-3 touch (GT911, then TT21100 fallback)"
         default y
 
+    config RICH_UI_SNAPSHOT_PORT
+        int "LAN screenshot HTTP port"
+        default 8080
+        range 1024 65535
+        help
+            Read-only JPEG screenshot endpoint for local hardware validation:
+            http://<device-ip>:PORT/snapshot.jpg
+
     config RICH_UI_MANUAL_UPSTREAM_SYNC
         bool "Keep official activation but skip firmware auto-update"
         default y
