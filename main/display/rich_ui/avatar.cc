@@ -225,8 +225,7 @@ void AvatarWidget::BuildBody() {
     }
 }
 
-void AvatarWidget::BuildFace() {
-    head_ = CreateObject(root_);
+void AvatarWidget::BuildFace() {    head_ = CreateObject(root_);
     lv_obj_set_pos(head_, Scaled(kHeadX, scale_), Scaled(kHeadY, scale_));
     lv_obj_set_size(head_, Scaled(kHeadW, scale_), Scaled(kHeadH, scale_));
     SetPanel(head_, kPanelRaised, Scaled(avatar_cfg::HeadRadius(), scale_));
@@ -294,6 +293,19 @@ void AvatarWidget::BuildFace() {
     lv_obj_set_size(mouth_, Scaled(36, scale_), Scaled(9, scale_));
     lv_obj_set_pos(mouth_, Scaled((kVisorW - 36) / 2, scale_), Scaled(kMouthY, scale_));
     SetPanel(mouth_, avatar_cfg::kPrimary, Scaled(4, scale_));
+
+    // Curved smile, built from five small dots along a downward arc.
+    //
+    // lv_arc was tried first and abandoned: its indicator sweeps from the arc's
+    // own centre, so the stroke landed over the eyes and outside the visor no
+    // matter how the box was sized. Dots are fully predictable -- each one is
+    // placed on an explicit parabola -- and at this resolution a dotted curve
+    // reads as a smooth smile.
+    for (int i = 0; i < kSmileDots; ++i) {
+        smile_dots_[i] = CreateObject(face);
+        SetPanel(smile_dots_[i], avatar_cfg::kPrimary, LV_RADIUS_CIRCLE);
+        lv_obj_add_flag(smile_dots_[i], LV_OBJ_FLAG_HIDDEN);
+    }
 
     if (avatar_cfg::kBlush) {
         left_blush_ = CreateObject(head_);
@@ -369,6 +381,24 @@ void AvatarWidget::ApplyEyeShape(int left_height, int right_height) {
     }
 }
 
+void AvatarWidget::ApplyEyeLook(int dx, int dy) {
+    // Shifting the eyes sideways/vertically is what makes the face look like it
+    // is *looking* somewhere, and it costs two style writes. The offsets are
+    // clamped to stay inside the visor.
+    if (left_eye_ == nullptr || right_eye_ == nullptr) {
+        return;
+    }
+    const int offset_x = Scaled(std::clamp(dx, -5, 5), scale_);
+    const int offset_y = Scaled(std::clamp(dy, -3, 3), scale_);
+    lv_obj_set_x(left_eye_, Scaled(kEyeLeftX, scale_) + offset_x);
+    lv_obj_set_x(right_eye_, Scaled(kEyeRightX, scale_) + offset_x);
+    lv_obj_set_y(left_eye_, lv_obj_get_y(left_eye_) + 0);  // height set by ApplyEyeShape
+    // Vertical look is applied via translate so it composes with the blink
+    // height change instead of fighting it.
+    lv_obj_set_style_translate_y(left_eye_, offset_y, 0);
+    lv_obj_set_style_translate_y(right_eye_, offset_y, 0);
+}
+
 void AvatarWidget::ApplyMouth(uint32_t color, int width, int height) {
     if (mouth_ == nullptr) {
         return;
@@ -377,6 +407,53 @@ void AvatarWidget::ApplyMouth(uint32_t color, int width, int height) {
     lv_obj_set_height(mouth_, Scaled(height, scale_));
     lv_obj_set_x(mouth_, Scaled((kVisorW - width) / 2, scale_));
     lv_obj_set_style_bg_color(mouth_, lv_color_hex(color), 0);
+}
+
+void AvatarWidget::SetSmileCurve(bool enabled, uint32_t color, int width, int curve) {
+    if (mouth_ == nullptr) {
+        return;
+    }
+    if (!enabled) {
+        for (lv_obj_t* dot : smile_dots_) {
+            if (dot != nullptr) {
+                lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+            }
+        }
+        lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+
+    // Place the dots on a downward parabola centred under the visor. `curve`
+    // controls how deep the arc dips; `width` is the total span.
+    //
+    // Dot size and spacing are tuned so the row reads as a continuous curve
+    // rather than as an ellipsis: at 4 px with an 8 px pitch the gaps are wider
+    // than the dots and it looked like "...". Seven dots at a tighter pitch close
+    // the gaps without needing a real path.
+    const int span = std::max(18, width);
+    const int depth = std::clamp(curve / 8, 2, 7);
+    const int dot_size = std::max(3, static_cast<int>(Scaled(4, scale_)));
+    const int centre_x = (kVisorW - span) / 2 + span / 2;
+    const int base_y = kMouthY + depth / 2;
+
+    for (int i = 0; i < kSmileDots; ++i) {
+        lv_obj_t* dot = smile_dots_[i];
+        if (dot == nullptr) {
+            continue;
+        }
+        // t in [-1, 1] across the span; parabola dips at the centre.
+        const float t = (kSmileDots == 1)
+                            ? 0.0f
+                            : (2.0f * i / static_cast<float>(kSmileDots - 1)) - 1.0f;
+        const int x = centre_x + static_cast<int>(t * span / 2);
+        const int y = base_y - static_cast<int>(depth * (1.0f - t * t));
+        lv_obj_set_size(dot, dot_size, dot_size);
+        lv_obj_set_pos(dot, Scaled(x, scale_) - dot_size / 2, Scaled(y, scale_) - dot_size / 2);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(color), 0);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_remove_flag(dot, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void AvatarWidget::ApplySmile(bool smile, int height) {
@@ -456,6 +533,30 @@ void AvatarWidget::ApplyMood() {
     }
     ApplyEyeShape(eye_h, winking ? 3 : (confused ? eye_h - 6 : eye_h));
 
+    // Gaze direction is part of the expression: thinking looks up and away,
+    // listening looks slightly toward the user, sad looks down. Without this the
+    // face changes size but never seems to *look* anywhere.
+    int look_x = 0;
+    int look_y = 0;
+    if (thinking_) {
+        look_x = 4;
+        look_y = -2;
+    } else if (listening_) {
+        look_x = 2;
+        look_y = 0;
+    } else if (sad) {
+        look_x = -1;
+        look_y = 2;
+    } else if (surprised) {
+        look_y = -1;
+    } else if (angry) {
+        look_x = 0;
+        look_y = 1;
+    } else if (happy) {
+        look_y = -1;
+    }
+    ApplyEyeLook(look_x, look_y);
+
     // Brows carry most of the expression. They are deliberately NOT rotated:
     // LVGL's transform_rotation sign did not match the intuition twice in a row
     // on real hardware (the pair flipped between "friendly" and "worried"), and
@@ -518,9 +619,15 @@ void AvatarWidget::ApplyMood() {
     uint32_t mouth_color = avatar_cfg::kPrimary;
     int mouth_w = 36;
     int mouth_h = 9;
+    // When true, the mouth is drawn as a real curved arc instead of a bar.
+    bool use_curve = false;
+    int curve_half = 40;  // degrees swept each side of "straight down"
+
     if (happy) {
         mouth_w = 48;
         mouth_h = 16;
+        use_curve = true;
+        curve_half = 52;  // wide grin
     } else if (sad) {
         mouth_color = kCoral;
         mouth_w = 26;
@@ -540,13 +647,14 @@ void AvatarWidget::ApplyMood() {
         mouth_h = 10;
         mouth_color = avatar_cfg::kAccent;
     } else if (!speaking_) {
-        // Idle: a wide, shallow smile instead of a flat bar. The bottom corners
-        // stay rounded and the top is flattened, which at 36x11 reads as a
-        // curved mouth without needing a vector path.
+        // Idle: a gentle curved smile rather than a flat bar.
         mouth_w = 40;
         mouth_h = 11;
+        use_curve = true;
+        curve_half = 38;
     }
     ApplyMouth(mouth_color, mouth_w, mouth_h);
+    SetSmileCurve(use_curve, mouth_color, mouth_w, curve_half);
     // Idle and happy moods get the rounded "smile" treatment; the negative and
     // surprised moods keep a plain rounded bar so they stay readable as such.
     ApplySmile(happy || (!sad && !angry && !surprised && !thinking_ && !speaking_), mouth_h);
@@ -688,6 +796,9 @@ void AvatarWidget::Tick() {
     if (speaking_) {
         if (tick % 2 == 0) {
             mouth_open_ = !mouth_open_;
+            // Talking uses the plain bar, so the mouth reads as opening and
+            // closing rather than as a smile that changes size.
+            SetSmileCurve(false, avatar_cfg::kPrimary, 36, 0);
             ApplyMouth(mouth_open_ ? avatar_cfg::kAccent : avatar_cfg::kPrimary, 36,
                        mouth_open_ ? 18 : 8);
         }
@@ -702,14 +813,14 @@ void AvatarWidget::Tick() {
     }
 
     if (gesture_until_tick_ < 0 && tick >= next_gesture_tick_) {
-        // Pick an idle gesture. Kind 0/1 are the tap reactions.
+        // Idle gestures. Kinds 0/1 are the tap reactions; 2..7 are ambient
+        // behaviour. Each pose is held for ~0.8 s and then animated with a small
+        // oscillation, which at 10 fps reads as a deliberate movement.
         //
-        // Amplitudes are deliberately modest: a 30-degree arm swing already
-        // reaches the head at this scale, and the earlier +-42 degree "wave" made
-        // the hand overlap the face. These angles keep the limbs inside their own
-        // space while still reading as movement.
-        gesture_kind_ = 2 + static_cast<int>(esp_random() % 4);
-        gesture_until_tick_ = tick + 8;
+        // Amplitudes stay modest: a 30-degree arm swing already reaches the head
+        // at this scale, and a larger one hides the face.
+        gesture_kind_ = 2 + static_cast<int>(esp_random() % 6);
+        gesture_until_tick_ = tick + 9;
         switch (gesture_kind_) {
             case 2:  // wave hello with the left arm
                 SetLimbAngles(-220, 30, 0, 0);
@@ -717,8 +828,14 @@ void AvatarWidget::Tick() {
             case 3:  // both arms out: "yay"
                 SetLimbAngles(-200, 200, 0, 0);
                 break;
-            case 4:  // legs apart, arms slightly out
+            case 4:  // legs apart, arms slightly out: a little stretch
                 SetLimbAngles(-110, 110, -70, 70);
+                break;
+            case 5:  // shy: arms tucked in, feet together
+                SetLimbAngles(40, -40, 20, -20);
+                break;
+            case 6:  // pointing up with the right arm, head cocked
+                SetLimbAngles(20, -240, 0, 0);
                 break;
             default:  // little dance
                 SetLimbAngles(-150, 150, -50, 50);
@@ -733,6 +850,10 @@ void AvatarWidget::Tick() {
             SetLimbAngles(-220 + wobble, 30, 0, 0);
         } else if (gesture_kind_ == 4) {
             SetLimbAngles(-110 + wobble, 110 - wobble, -70, 70);
+        } else if (gesture_kind_ == 5) {
+            SetLimbAngles(40 + wobble / 2, -40 - wobble / 2, 20, -20);
+        } else if (gesture_kind_ == 6) {
+            SetLimbAngles(20, -240 - wobble, 0, 0);
         } else if (gesture_kind_ == 0 || gesture_kind_ == 1) {
             SetLimbAngles(-220 + wobble, 30, 0, 0);
         }

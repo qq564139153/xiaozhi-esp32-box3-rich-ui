@@ -13,6 +13,7 @@
 
 #include <driver/i2c_master.h>
 #include <driver/spi_common.h>
+#include <esp_adc/adc_oneshot.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_log.h>
 #if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
@@ -52,6 +53,8 @@ static const ili9341_lcd_init_cmd_t vendor_specific_init[] = {
 class EspBox3Board : public WifiBoard {
 private:
     i2c_master_bus_handle_t i2c_bus_;
+    // Separate bus for the optional Sensor base (battery, radar, IR, SD).
+    i2c_master_bus_handle_t dock_i2c_bus_ = nullptr;
     Button boot_button_;
     Display* display_;
 #if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
@@ -77,8 +80,127 @@ private:
         ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_bus_cfg, &i2c_bus_));
     }
 
-    void InitializeSpi() {
-        spi_bus_config_t buscfg = {};
+    // Probes every 7-bit address and logs the ones that acknowledge. Cheap (runs
+    // once, ~1 s worst case) and turns "does this base have a gauge?" into a
+    // fact instead of a guess.
+    void ScanI2cBus() {
+        char found[128] = {0};
+        size_t used = 0;
+        int count = 0;
+        for (uint8_t addr = 0x08; addr < 0x78; ++addr) {
+            if (i2c_master_probe(i2c_bus_, addr, 20) == ESP_OK) {
+                ++count;
+                if (used < sizeof(found) - 6) {
+                    const int written = snprintf(found + used, sizeof(found) - used, "%s0x%02X",
+                                                 used > 0 ? "," : "", addr);
+                    if (written > 0) {
+                        used += static_cast<size_t>(written);
+                    }
+                }
+            }
+        }
+        if (count > 0) {
+            ESP_LOGI(TAG, "I2C scan (main bus): %d device(s) at %s", count, found);
+        } else {
+            ESP_LOGW(TAG, "I2C scan (main bus): no devices responded");
+        }
+    }
+
+    // The optional ESP32-S3-BOX-3-SENSOR-01 base has its own I2C bus, separate
+    // from the codec/touch bus: dock SCL/SDA are GPIO40/GPIO41 per the official
+    // BSP (BSP_I2C_DOCK_SCL / BSP_I2C_DOCK_SDA). Scanning only the main bus is why
+    // the base's battery gauge was never seen.
+    //
+    // This scan is diagnostic only: it reports what answers so the gauge (if any)
+    // can be identified, and it never fails boot when the base is absent.
+    void ScanDockI2cBus() {
+        i2c_master_bus_config_t cfg = {};
+        cfg.i2c_port = (i2c_port_t)0;
+        cfg.sda_io_num = GPIO_NUM_41;
+        cfg.scl_io_num = GPIO_NUM_40;
+        cfg.clk_source = I2C_CLK_SRC_DEFAULT;
+        cfg.glitch_ignore_cnt = 7;
+        cfg.intr_priority = 0;
+        cfg.trans_queue_depth = 0;
+        cfg.flags.enable_internal_pullup = 1;
+
+        i2c_master_bus_handle_t bus = nullptr;
+        if (i2c_new_master_bus(&cfg, &bus) != ESP_OK) {
+            ESP_LOGW(TAG, "Dock I2C bus unavailable (GPIO40/41)");
+            return;
+        }
+
+        char found[128] = {0};
+        size_t used = 0;
+        int count = 0;
+        for (uint8_t addr = 0x08; addr < 0x78; ++addr) {
+            if (i2c_master_probe(bus, addr, 20) == ESP_OK) {
+                ++count;
+                if (used < sizeof(found) - 6) {
+                    const int written = snprintf(found + used, sizeof(found) - used, "%s0x%02X",
+                                                 used > 0 ? "," : "", addr);
+                    if (written > 0) {
+                        used += static_cast<size_t>(written);
+                    }
+                }
+            }
+        }
+        if (count > 0) {
+            ESP_LOGI(TAG, "I2C scan (dock bus): %d device(s) at %s", count, found);
+        } else {
+            ESP_LOGI(TAG, "I2C scan (dock bus): no devices responded");
+        }
+        // Keep the bus alive: the battery/radar driver will need it later.
+        dock_i2c_bus_ = bus;
+
+        // 0x38 is the AHT30 temperature/humidity sensor the official BSP binds to
+        // the dock bus. 0x28 is not in the BSP's dock list; log it so the address
+        // is visible in the boot log rather than guessed at.
+        ESP_LOGI(TAG, "Dock bus: 0x38 expected = AHT30 humiture; 0x28 unidentified");
+
+        // The ESP32-S3-BOX-3-SENSOR base has an 18650 slot but no I2C fuel gauge
+        // (no 0x55/0x34 answered), so a battery level can only come from an ADC
+        // divider. Probe the free ADC1 pins once and log the raw millivolts:
+        // comparing readings with and without a battery identifies the divider
+        // empirically instead of guessing a channel.
+        ProbeBatteryAdc();
+    }
+
+    // Reads candidate ADC1 pins and logs millivolts. Diagnostic only.
+    void ProbeBatteryAdc() {
+        // ADC1 channels 0..9 map to GPIO1..GPIO10 on ESP32-S3. Skip pins already
+        // used by audio/display in this board: GPIO2 (MCLK), GPIO4 (LCD DC),
+        // GPIO5 (LCD CS), GPIO6 (LCD data), GPIO7 (PCLK), GPIO8 (I2C SDA),
+        // GPIO9 (SD D0). What remains is where a divider could plausibly live.
+        static const int candidates[] = {1, 3, 10};
+        adc_oneshot_unit_handle_t unit = nullptr;
+        adc_oneshot_unit_init_cfg_t init_cfg = {};
+        init_cfg.unit_id = ADC_UNIT_1;
+        init_cfg.ulp_mode = ADC_ULP_MODE_DISABLE;
+        if (adc_oneshot_new_unit(&init_cfg, &unit) != ESP_OK) {
+            ESP_LOGW(TAG, "ADC probe unavailable");
+            return;
+        }
+        adc_oneshot_chan_cfg_t chan_cfg = {};
+        chan_cfg.atten = ADC_ATTEN_DB_12;
+        chan_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
+
+        for (int gpio : candidates) {
+            const adc_channel_t channel = static_cast<adc_channel_t>(gpio);
+            if (adc_oneshot_config_channel(unit, channel, &chan_cfg) != ESP_OK) {
+                continue;
+            }
+            int raw = 0;
+            if (adc_oneshot_read(unit, channel, &raw) == ESP_OK) {
+                // 12 dB attenuation gives roughly 0..3100 mV full scale.
+                const int mv = static_cast<int>((static_cast<float>(raw) / 4095.0f) * 3100.0f);
+                ESP_LOGI(TAG, "ADC probe: GPIO%d raw=%d approx=%d mV", gpio, raw, mv);
+            }
+        }
+        adc_oneshot_del_unit(unit);
+    }
+
+    void InitializeSpi() {        spi_bus_config_t buscfg = {};
         buscfg.mosi_io_num = GPIO_NUM_6;
         buscfg.miso_io_num = GPIO_NUM_NC;
         buscfg.sclk_io_num = GPIO_NUM_7;
@@ -225,6 +347,12 @@ public:
 #endif
         InitializeButtons();
         GetBacklight()->RestoreBrightness();
+
+        // Run the bus scans here, after logging is up. Doing it inside
+        // InitializeI2c() ran before the log buffer existed and the output was
+        // silently dropped, which made it look like no device answered.
+        ScanI2cBus();
+        ScanDockI2cBus();
     }
 
     virtual AudioCodec* GetAudioCodec() override {

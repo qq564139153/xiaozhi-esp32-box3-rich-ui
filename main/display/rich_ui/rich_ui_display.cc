@@ -3,6 +3,7 @@
 #include "application.h"
 #include "assets/lang_config.h"
 #include "audio_codec.h"
+#include "avatar_config.h"
 #include "board.h"
 #include "lvgl_display/lvgl_font.h"
 #include "standby/standby_service.h"
@@ -419,16 +420,48 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_align(mini_mask, LV_ALIGN_CENTER, 0, 0);
     StylePanel(mini_mask, kAvatarMask, 12);
 
+    // Eyes, brows, cheeks and a curved mouth: the same vocabulary as the main
+    // avatar, scaled down, so the idle screen reads as the same character.
     for (int i = 0; i < 2; ++i) {
         lv_obj_t* eye = CreateLayer(mini_mask);
         lv_obj_set_size(eye, 7, 10);
         lv_obj_align(eye, i == 0 ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, i == 0 ? 8 : -8, 0);
         StylePanel(eye, kMint, 3);
+        mini_eyes_[i] = eye;
     }
-    lv_obj_t* mini_mouth = CreateLayer(mini_head);
-    lv_obj_set_size(mini_mouth, 12, 4);
-    lv_obj_align(mini_mouth, LV_ALIGN_BOTTOM_MID, 0, -4);
-    StylePanel(mini_mouth, kMint, 2);
+
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_t* brow = CreateLayer(mini_mask);
+        lv_obj_set_size(brow, 8, 2);
+        lv_obj_align(brow, i == 0 ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_RIGHT, i == 0 ? 7 : -7, 3);
+        StylePanel(brow, kMint, 1, LV_OPA_70);
+        if (i == 0) {
+            mini_left_brow_ = brow;
+        } else {
+            mini_right_brow_ = brow;
+        }
+    }
+
+    mini_mouth_ = CreateLayer(mini_head);
+    lv_obj_set_size(mini_mouth_, 12, 4);
+    lv_obj_align(mini_mouth_, LV_ALIGN_BOTTOM_MID, 0, -4);
+    StylePanel(mini_mouth_, kMint, 2);
+
+    if (avatar_cfg::kBlush) {
+        for (int i = 0; i < 2; ++i) {
+            lv_obj_t* blush = CreateLayer(mini_head);
+            lv_obj_set_size(blush, 6, 4);
+            lv_obj_align(blush, i == 0 ? LV_ALIGN_BOTTOM_LEFT : LV_ALIGN_BOTTOM_RIGHT,
+                         i == 0 ? 8 : -8, -11);
+            StylePanel(blush, kAvatarBlush, 2, LV_OPA_50);
+            lv_obj_add_flag(blush, LV_OBJ_FLAG_HIDDEN);
+            if (i == 0) {
+                mini_left_blush_ = blush;
+            } else {
+                mini_right_blush_ = blush;
+            }
+        }
+    }
 
     ambient_avatar_bubble_ = CreateLayer(ambient_view_);
     lv_obj_set_pos(ambient_avatar_bubble_, 100, 132);
@@ -1140,6 +1173,11 @@ void RichUiDisplay::TickEffects() {
 
     TickAvatar();
 
+    // The ambient mini robot only animates while ambient mode is visible.
+    if (scene_ == UiScene::kStandbyAmbient) {
+        TickMiniAvatar(animation_phase_ + static_cast<int>(esp_timer_get_time() / 100000));
+    }
+
     const int64_t now = esp_timer_get_time();
 
     if (notification_deadline_us_ != 0 && now >= notification_deadline_us_) {
@@ -1247,6 +1285,108 @@ void RichUiDisplay::UpdateBubbleVisibility() {
         } else {
             lv_obj_add_flag(assistant_bubble_, LV_OBJ_FLAG_HIDDEN);
         }
+    }
+}
+
+void RichUiDisplay::ApplyMiniMood(int mood) {
+    if (mini_eyes_[0] == nullptr || mini_mouth_ == nullptr) {
+        return;
+    }
+    // A small, fixed set of expressions. Cycling through them every few seconds
+    // is what keeps the idle screen from looking like a frozen picture.
+    int eye_h = 10;
+    int eye_w = 7;
+    int mouth_w = 12;
+    int mouth_h = 4;
+    bool blush = false;
+    uint32_t color = kMint;
+
+    switch (mood) {
+        case 0:  // calm
+            break;
+        case 1:  // happy: squint + wider mouth + cheeks
+            eye_h = 5;
+            mouth_w = 14;
+            mouth_h = 5;
+            blush = true;
+            break;
+        case 2:  // curious: one eye taller, mouth small
+            eye_h = 8;
+            mouth_w = 8;
+            mouth_h = 5;
+            break;
+        case 3:  // wink
+            eye_h = 10;
+            mouth_w = 12;
+            mouth_h = 5;
+            blush = true;
+            break;
+        default:
+            break;
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        lv_obj_t* eye = mini_eyes_[i];
+        if (eye == nullptr) {
+            continue;
+        }
+        const int h = (mood == 3 && i == 1) ? 2 : eye_h;
+        lv_obj_set_size(eye, eye_w, h);
+        lv_obj_align(eye, i == 0 ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, i == 0 ? 8 : -8, 0);
+        // Curious looks slightly to one side.
+        if (mood == 2) {
+            lv_obj_set_style_translate_x(eye, i == 0 ? 1 : -1, 0);
+        } else {
+            lv_obj_set_style_translate_x(eye, 0, 0);
+        }
+    }
+
+    lv_obj_set_size(mini_mouth_, mouth_w, mouth_h);
+    lv_obj_align(mini_mouth_, LV_ALIGN_BOTTOM_MID, 0, -4);
+    lv_obj_set_style_bg_color(mini_mouth_, Color(color), 0);
+    // Rounder bottom edge reads as a smile at this size.
+    lv_obj_set_style_radius(mini_mouth_, mood == 1 ? 3 : 2, 0);
+
+    lv_obj_t* blushes[] = {mini_left_blush_, mini_right_blush_};
+    for (lv_obj_t* item : blushes) {
+        if (item == nullptr) {
+            continue;
+        }
+        if (blush) {
+            lv_obj_remove_flag(item, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(item, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+}
+
+void RichUiDisplay::TickMiniAvatar(int tick) {
+    if (mini_eyes_[0] == nullptr) {
+        return;
+    }
+    // Blink: brief closure, then restore whatever mood is current.
+    if (mini_blink_end_tick_ >= 0) {
+        if (tick >= mini_blink_end_tick_) {
+            mini_blink_end_tick_ = -1;
+            ApplyMiniMood(mini_mood_);
+        }
+        return;
+    }
+    if (tick >= mini_next_blink_tick_) {
+        mini_blink_end_tick_ = tick + 2;
+        mini_next_blink_tick_ = tick + 25 + static_cast<int>(esp_random() % 30);
+        for (lv_obj_t* eye : mini_eyes_) {
+            if (eye != nullptr) {
+                lv_obj_set_height(eye, 2);
+            }
+        }
+        return;
+    }
+    // Mood change every ~6-12 s.
+    if (tick >= mini_next_mood_tick_) {
+        mini_next_mood_tick_ = tick + 60 + static_cast<int>(esp_random() % 60);
+        mini_mood_ = static_cast<int>(esp_random() % 4);
+        ApplyMiniMood(mini_mood_);
     }
 }
 
@@ -1689,6 +1829,18 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
             lv_label_set_text(battery_label_, "");
             if (quick_panel_ != nullptr) {
                 quick_panel_->SetBatteryState(false, 0, false);
+            }
+        }
+
+        // With no battery the icon slot stays empty, so move the volume icon out
+        // to the right edge instead of leaving a gap where the battery would be.
+        // ESP32-S3-BOX-3 has no fuel gauge, so this is the normal case there.
+        if (battery_label_ != nullptr && bar_volume_label_ != nullptr) {
+            const bool battery_shown = battery_icon_ != nullptr;
+            const int volume_offset = battery_shown ? -50 : -10;
+            if (volume_offset != last_volume_offset_) {
+                last_volume_offset_ = volume_offset;
+                lv_obj_align(bar_volume_label_, LV_ALIGN_RIGHT_MID, volume_offset, 0);
             }
         }
 

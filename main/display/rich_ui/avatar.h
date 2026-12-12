@@ -2,6 +2,7 @@
 
 #include <lvgl.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -66,8 +67,12 @@ private:
 
     void ApplyMood();
     void ApplyEyeShape(int left_height, int right_height);
+    void ApplyEyeLook(int dx, int dy);
     void ApplyMouth(uint32_t color, int width, int height);
     void ApplySmile(bool smile, int height);
+    // Shows the curved smile arc and hides the rectangular mouth (and vice
+    // versa). `curve` > 0 widens the arc's sweep.
+    void SetSmileCurve(bool enabled, uint32_t color, int width, int curve);
     void SetLimbAngles(int arm_left, int arm_right, int leg_left, int leg_right);
     void ResetGesture();
 
@@ -101,6 +106,11 @@ private:
     lv_obj_t* left_brow_ = nullptr;
     lv_obj_t* right_brow_ = nullptr;
     lv_obj_t* mouth_ = nullptr;
+    // Curved mouth used for smiles: a row of dots placed on a downward parabola.
+    // lv_arc was tried first and dropped -- its indicator sweeps from the arc's
+    // centre, so the stroke landed over the eyes regardless of box size.
+    static constexpr int kSmileDots = 7;
+    std::array<lv_obj_t*, kSmileDots> smile_dots_{};
     lv_obj_t* left_blush_ = nullptr;
     lv_obj_t* right_blush_ = nullptr;
 

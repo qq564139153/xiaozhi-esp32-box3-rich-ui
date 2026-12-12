@@ -456,27 +456,35 @@ void QuickPanel::UpdateBatteryLabel() {
     if (battery_label_ == nullptr) {
         return;
     }
-    const char* icon = MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_ALERT;
-    if (battery_valid_) {
-        if (battery_charging_) {
-            icon = MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_BOLT;
-        } else {
-            const char* levels[] = {
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_0,         MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_1,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_2,   MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_3,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_4,   MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_5,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_6,   MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_FULL,
-            };
-            int index = battery_level_ <= 0
-                            ? 0
-                            : (battery_level_ >= 100 ? 7 : 1 + ((battery_level_ - 1) * 6 / 99));
-            index = Clamp(index, 0, 7);
-            icon = levels[index];
-        }
+    if (!battery_valid_) {
+        // This board reports no battery at all: ESP32-S3-BOX-3 has no fuel gauge
+        // and no divider on the battery rail, so Board::GetBatteryLevel() returns
+        // false. Drawing the "battery alert" glyph in that case looked like a
+        // clipped/broken icon rather than a deliberate state, so the slot is
+        // hidden entirely.
+        lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
+
+    const char* icon = nullptr;
+    if (battery_charging_) {
+        icon = MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_BOLT;
+    } else {
+        const char* levels[] = {
+            MATERIAL_SYMBOLS_BATTERY_ANDROID_0,         MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_1,
+            MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_2,   MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_3,
+            MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_4,   MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_5,
+            MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_6,   MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_FULL,
+        };
+        int index = battery_level_ <= 0
+                        ? 0
+                        : (battery_level_ >= 100 ? 7 : 1 + ((battery_level_ - 1) * 6 / 99));
+        index = Clamp(index, 0, 7);
+        icon = levels[index];
     }
     lv_label_set_text(battery_label_, icon);
-    lv_obj_set_style_text_color(battery_label_,
-                                lv_color_hex(battery_valid_ ? kTextSecondary : kTextTertiary), 0);
+    lv_obj_set_style_text_color(battery_label_, lv_color_hex(kTextSecondary), 0);
 }
 
 void QuickPanel::AnimateTo(int target_y, bool opened) {
