@@ -18,7 +18,7 @@
 
 | 配置 | 结果 | 应用大小 | 应用分区余量 |
 | --- | --- | --- | --- |
-| 富 UI 开启 | 通过 | `0x2A58F0` | 33% |
+| 富 UI 开启 | 通过 | `0x2A6B60` | 33% |
 | 富 UI 关闭（临时回归配置） | 通过 | `0x296420` | 34% |
 
 富 UI 关闭时使用默认 `LcdDisplay` 路径；临时回归配置未提交。默认构建仍保持
@@ -34,6 +34,23 @@ COM4 烧录结果：
 - SNTP 使用 `CST-8`。
 - 官方 OTA `api.tenclass.net` 返回当前版本最新，MQTT 激活完成。
 - 唤醒词模型加载为 `wn9_nihaoxiaozhi_tts`。
+
+本地画面检查接口：
+
+```text
+http://<device-ip>:8080/snapshot.jpg
+```
+
+该接口只在富 UI 构建中启用，复用 `Display::SnapshotToJpeg()`，用于同一局域网内
+直接抓取实机画面，不需要把照片经聊天软件转发。
+
+实机截图验证同时发现并修复：
+
+- LVGL 9.5 的 RGB565 快照无需再手工交换字节；旧逻辑会改变颜色通道并产生色边。
+- 静态字体必须按 `78/xiaozhi-fonts` 相同链路使用 `--no-compress
+  --no-prefilter`，压缩格式在该板上会导致文字完全不显示。
+- 本地 HTTP 截图服务必须在 `Network connected` 之后启动；早于 LWIP 初始化会
+  触发 `Invalid mbox` 并形成重启闪屏。
 
 Open-Meteo 广州天气实测：
 

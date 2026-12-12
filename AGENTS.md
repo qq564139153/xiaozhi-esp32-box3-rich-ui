@@ -1,5 +1,40 @@
 # AGENTS.md
 
+## Experience Distillation Required
+
+Every conversation must end with an explicit experience-distillation pass. Do this
+before the final response, using the `session-distill` skill and the Knowledge Hub
+location registered in `AI_KNOWLEDGE_HUB`, `~/.ai-knowledge-hub`, or the user's
+explicit path.
+
+Classify the turn against all six triggers: user correction, clarified
+protocol/configuration semantics, reusable method, temporary diagnostic tooling,
+runtime-only hidden bug, or module-structure change.
+
+Choose at least one outcome:
+
+- factual experience: append 3-5 concrete lines with the Hub `jot.ps1`;
+- reusable procedure: update or create the owning Skill or project script;
+- durable project knowledge: update this repository's relevant document,
+  including `docs/rich-ui/07-session-retrospective.md` for this rich-UI program;
+- no new knowledge: state why none of the six triggers matched.
+
+Do not equate a successful compile with hardware validation. Record failed
+approaches that would otherwise be retried, exact runtime symptoms, root cause,
+and the verification method.
+
+End every final response with the required distillation line:
+
+```text
+沉淀：触发器 N/6 命中（命中项）→ 已记 journal / 已更新技能并推送
+```
+
+or:
+
+```text
+沉淀：触发器 0/6 命中，本次无需沉淀
+```
+
 ## Project
 
 XiaoZhi is an ESP-IDF C/C++ voice-assistant firmware supporting many chips, boards, displays, audio devices, and network transports. A build selects exactly one board implementation.
