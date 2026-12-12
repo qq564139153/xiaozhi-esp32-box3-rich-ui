@@ -568,6 +568,15 @@ stateDiagram-v2
 | `RICH_UI_AVATAR_ANTENNA_ENABLE` | 小啾啾开关 |
 | `RICH_UI_AVATAR_CHEST_LIGHT_ENABLE` | 胸口灯开关 |
 
+**已验证可用**（不是只声明）：把 `STYLE=2 / EYE=1 / PRIMARY_COLOR=0xFFB86C`
+烧到实机后，头型变方、眼睛变椭圆、眼睛/手掌/脚掌/围巾全部变橙。
+
+| 默认（圆角 + 圆角矩形眼 + mint） | 自定义（方头 + 椭圆眼 + 橙） |
+| --- | --- |
+| ![默认](mockups/actual/live-standby-robot.jpg) | ![自定义](mockups/actual/live-avatar-custom.jpg) |
+
+> 改 Kconfig 后必须 `idf.py reconfigure`，否则 `build/config/sdkconfig.h` 不更新。
+
 ## 7. 动效与切换规范
 
 | 项目 | 规范 |

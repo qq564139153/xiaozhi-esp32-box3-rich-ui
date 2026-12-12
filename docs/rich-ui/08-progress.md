@@ -88,6 +88,10 @@
 **Kconfig 可自定义**（`main/Kconfig.projbuild` → `menu "Avatar appearance"`）：
 头型（3 种）、眼型（3 种）、主色、强调色、面罩/腮红/天线/胸灯开关。
 
+自定义**已实机验证**，不是只声明：设 `STYLE=2 / EYE=1 / PRIMARY_COLOR=0xFFB86C`
+后烧录，头型变方、眼睛变椭圆、眼睛/手掌/脚掌/围巾全部变橙
+（对比图见 `02-ui-spec.md` §6.5 与 `mockups/actual/live-avatar-custom.jpg`）。
+
 ### 2.4 环境模式按规范重排
 
 | 项 | 规范（§5.5） | 现在 |
