@@ -19,6 +19,22 @@ Choose at least one outcome:
   including `docs/rich-ui/07-session-retrospective.md` for this rich-UI program;
 - no new knowledge: state why none of the six triggers matched.
 
+### Where progress belongs
+
+Development progress for this repository is **project state**, not reusable
+knowledge. Keep it in [`docs/rich-ui/08-progress.md`](docs/rich-ui/08-progress.md),
+which is the single source of truth. Do **not** copy a progress or milestone
+status table into a cross-project skill: the skill and the code live in different
+repositories and drift apart immediately, and the next reader will not see it.
+
+Use one test before writing: does this statement still hold in a different
+project? A milestone percentage or a `file:line` defect does not, so it stays in
+this repository. A generic technique such as reading an ESP-IDF app descriptor at
+offsets `0x30`/`0x70` does, so it belongs in a skill.
+
+Always update `08-progress.md` when work advances, and fix stale checkboxes in
+`04-roadmap.md` at the same time so plan and reality do not diverge.
+
 Do not equate a successful compile with hardware validation. Record failed
 approaches that would otherwise be retried, exact runtime symptoms, root cause,
 and the verification method.
