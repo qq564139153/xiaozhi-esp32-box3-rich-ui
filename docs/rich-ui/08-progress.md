@@ -223,7 +223,6 @@ I WeatherClient: Weather updated: 22.0 C, code=51, humidity=66%
 
 修复：滑块恢复为普通 LVGL 滑块（`LV_OBJ_FLAG_CLICKABLE`），
 面板收起改由顶部**专用抓取条**负责，两者不再争抢同一段手势。
-实机验证：亮度 `20 → 100`、音量 `49 → 100`。
 
 ### P9 夜灯关闭后亮度回不到原值（已修）
 
@@ -234,16 +233,49 @@ I WeatherClient: Weather updated: 22.0 C, code=51, humidity=66%
 且夜灯的调暗用 `SetBrightness(..., permanent=false)`，重启后不会仍然是暗的。
 另外 `UpdateStatusBar()` 不再在夜灯期间把硬件亮度回推给滑块。
 
-实机验证：`100 → 20（开夜灯）→ 100（关夜灯）`。
-
 ### P10 天气关闭组合无法编译（已修）
 
 构建矩阵暴露：`CONFIG_RICH_UI_WEATHER_CITY` 依赖 `RICH_UI_WEATHER_ENABLE`，
 关掉天气后城市字符串消失，`weather_client.cc` 与 `rich_ui_display.cc` 编译失败。
 
-修复：`RICH_UI_WEATHER_CITY` 去掉 `depends on`——状态栏和环境模式即使没有天气也需要城市名。
+修复：
+1. `RICH_UI_WEATHER_CITY` 去掉 `depends on`——状态栏和环境模式即使没有天气也需要城市名。
+2. `weather_client.cc` 只在 `CONFIG_RICH_UI_WEATHER_ENABLE` 时加入 `CMakeLists.txt`。
+3. `standby_service.cc` 的 `#include "weather_client.h"` 移入条件编译。
 
 > 注意：改 Kconfig 后必须 `idf.py reconfigure` 重新生成 `sdkconfig.h`，否则改动不生效。
+
+### P11 面板开合状态与屏幕不一致（已修）
+
+多次调整后出现「`/state` 说已打开、实际没开」和「上滑收不起来」。
+
+根因有两个：
+1. `AnimateTo()` 也在写 `open_`，与 `Open()/Close()` 竞争，动画一旦晚于调用结束就覆盖状态。
+2. 开合判定试图同时考虑「拖动距离」和「拖动方向」，在起点位于面板内部时算错。
+
+修复：
+- **`open_` 只由 `Open()/Close()` 写**，`AnimateTo()` 只负责像素。
+- 判定改为**方向 + 起手区域**单一路径：状态栏起手只能开，面板内起手只能关。
+- `Close()` 立即生效（不再依赖动画终帧），并显式 `add_flag(HIDDEN)`。
+
+---
+
+## 5.1 最终实机回归（2026-12-12 14:50）
+
+| 交互 | 断言 | 结果 |
+| --- | --- | --- |
+| 状态栏下滑 | `quick_panel_open: false→true`，`quick_panel_y: 0` | ✅ |
+| 拖动亮度滑块 | `brightness: 100→52` | ✅ |
+| 夜灯开 | `brightness: 52→20` | ✅ |
+| 夜灯关 | `brightness: 20→52`（精确还原） | ✅ |
+| 静音 | `volume: 10→0` | ✅ |
+| 取消静音 | `volume: 0→10`（精确还原） | ✅ |
+| 面板内上滑 | `quick_panel_open: true→false` | ✅ |
+| 点人物 | `scene: standby→listening` | ✅ |
+| 连续 8 帧抓取 | 帧大小 11–13 KB 稳定，无骤降 | ✅ |
+
+构建矩阵：富 UI 开/关、**天气关**、**触摸关** 全部编译通过；
+主配置 `0x2B36D0`，应用分区余量 31%。
 
 ---
 
