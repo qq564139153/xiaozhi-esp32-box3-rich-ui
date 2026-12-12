@@ -110,6 +110,19 @@ PresenceService                presence_service.* ← 判定策略、去抖、�
 - 字幕时长 8 s（`ShowNotification` 钳到 1–8 s）；片段较长时字幕会比语音早消失，
   这是取舍：宁可字幕早退，也不要一条横幅长期盖住 UI。
 
+### 界面上的雷达标识
+
+- **状态栏小人图标**：雷达判定「有人」时，时钟左侧显示 Material Symbols 的
+  `PERSON` 字形（薄荷色），无人时隐藏。由 `PresenceService::ApplyPresence()` 在主任务里
+  调用 `Display::SetPresenceDetected()` 驱动；熄屏期间也同步，亮屏瞬间图标即正确。
+  图标跟随的是去抖后的判定，所以动作型雷达在静坐时会随信号掉落而闪烁，这是雷达特性。
+- **问候字幕底部的雷达图标**：雷达触发的问候走 `Display::ShowRadarNotification()`，
+  横幅底部多留一行内边距并画一个同心圆雷达徽标；普通 `ShowNotification()` 会清掉徽标与
+  多余内边距。字库里没有雷达字形，所以用三个 LVGL 圆（外环、内环、圆心）绘制，不新增字体。
+  徽标是横幅的子对象，横幅超时或被 `SetStatus()` 隐藏时自动跟着隐藏。
+- `/state` 新增 `presence_icon`、`radar_badge` 两个布尔字段，供实机断言。
+- 其他界面（非 rich UI）不重写这两个虚函数时：图标被忽略，雷达通知退化为普通通知。
+
 ## 4. 语音为什么是预生成的，以及片段**必须**是什么格式
 
 需求里「说一些有趣的话」需要出**人声**。

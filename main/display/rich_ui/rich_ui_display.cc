@@ -36,6 +36,11 @@ constexpr int64_t kWeatherCooldownUs = 30LL * 1000 * 1000;
 constexpr int64_t kAmbientHintLifetimeUs = 10LL * 1000 * 1000;
 constexpr int kAmbientHintFadeMs = 400;
 
+// 通知横幅底部的雷达徽标：直径，以及为它在横幅底部多留的内边距。
+constexpr int kRadarBadgeSize = 16;
+constexpr int kNotificationPadBottom = 8;
+constexpr int kRadarBadgePadBottom = kNotificationPadBottom + kRadarBadgeSize + 2;
+
 lv_color_t Color(uint32_t rgb) { return lv_color_hex(rgb); }
 
 void StylePanel(lv_obj_t* obj, uint32_t color, int radius, lv_opa_t opacity = LV_OPA_COVER) {
@@ -107,6 +112,8 @@ RichUiDisplay::~RichUiDisplay() {
     network_label_ = nullptr;
     status_label_ = nullptr;
     notification_label_ = nullptr;
+    notification_radar_badge_ = nullptr;
+    bar_presence_label_ = nullptr;
     mute_label_ = nullptr;
     battery_label_ = nullptr;
     low_battery_popup_ = nullptr;
@@ -190,6 +197,15 @@ void RichUiDisplay::BuildStatusBar() {
     lv_label_set_text(bar_clock_label_, "--:--");
     lv_obj_align(bar_clock_label_, LV_ALIGN_CENTER, 0, 0);
 
+    // 雷达判定有人时显示的小人图标，放在时钟左侧；没人时隐藏，不占视觉权重。
+    bar_presence_label_ = CreateLabel(status_bar_, kMint);
+    lv_obj_set_style_text_font(bar_presence_label_, &BUILTIN_ICON_FONT, 0);
+    lv_label_set_text(bar_presence_label_, MATERIAL_SYMBOLS_PERSON);
+    lv_obj_align(bar_presence_label_, LV_ALIGN_CENTER, -46, 0);
+    if (!presence_detected_) {
+        lv_obj_add_flag(bar_presence_label_, LV_OBJ_FLAG_HIDDEN);
+    }
+
     // Right: volume/mute, then battery.
     bar_volume_label_ = CreateLabel(status_bar_, kTextSecondary);
     lv_obj_set_style_text_font(bar_volume_label_, &BUILTIN_ICON_FONT, 0);
@@ -221,7 +237,7 @@ void RichUiDisplay::BuildStatusBar() {
     // under the finger and the swipe-to-open gesture never reached the bar.
     lv_obj_t* bar_children[] = {network_label_,    bar_left_label_, bar_clock_label_,
                                 bar_volume_label_, battery_label_,  bar_drag_hint_,
-                                status_label_};
+                                bar_presence_label_, status_label_};
     for (lv_obj_t* child : bar_children) {
         if (child != nullptr) {
             lv_obj_remove_flag(child, LV_OBJ_FLAG_CLICKABLE);
@@ -241,6 +257,54 @@ void RichUiDisplay::BuildStatusBar() {
     lv_label_set_long_mode(notification_label_, LV_LABEL_LONG_WRAP);
     lv_obj_align(notification_label_, LV_ALIGN_TOP_MID, 0, kStatusBarHeight + 6);
     lv_obj_add_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
+
+    // 雷达徽标挂在横幅下面：横幅隐藏时它自动跟着隐藏，不需要在每个隐藏点
+    // （超时、SetStatus）里重复处理。只有雷达触发的通知才会把它显示出来。
+    notification_radar_badge_ = BuildRadarBadge(notification_label_, kRadarBadgeSize, kMint);
+    lv_obj_add_flag(notification_radar_badge_, LV_OBJ_FLAG_HIDDEN);
+}
+
+lv_obj_t* RichUiDisplay::BuildRadarBadge(lv_obj_t* parent, int size, uint32_t color) {
+    lv_obj_t* badge = CreateLayer(parent);
+    lv_obj_set_size(badge, size, size);
+    lv_obj_remove_flag(badge, LV_OBJ_FLAG_CLICKABLE);
+
+    // 同心圆环 + 中心点：外圈、内圈用描边圆，圆心用实心圆。
+    auto make_ring = [&](int diameter, int border) {
+        lv_obj_t* ring = CreateLayer(badge);
+        lv_obj_set_size(ring, diameter, diameter);
+        lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(ring, border, 0);
+        lv_obj_set_style_border_color(ring, Color(color), 0);
+        lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_align(ring, LV_ALIGN_CENTER, 0, 0);
+    };
+    make_ring(size, 2);
+    make_ring(size * 5 / 9, 1);
+
+    lv_obj_t* dot = CreateLayer(badge);
+    const int dot_size = std::max(3, size / 5);
+    lv_obj_set_size(dot, dot_size, dot_size);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(dot, Color(color), 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_remove_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(dot, LV_ALIGN_CENTER, 0, 0);
+    return badge;
+}
+
+void RichUiDisplay::SetPresenceDetected(bool present) {
+    DisplayLockGuard lock(this);
+    presence_detected_ = present;
+    if (bar_presence_label_ == nullptr) {
+        return;
+    }
+    if (present) {
+        lv_obj_remove_flag(bar_presence_label_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(bar_presence_label_, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void RichUiDisplay::BuildAvatar(lv_obj_t* parent) {
@@ -1474,10 +1538,34 @@ void RichUiDisplay::ShowNotification(const std::string& notification, int durati
 }
 
 void RichUiDisplay::ShowNotification(const char* notification, int duration_ms) {
+    ShowNotificationInternal(notification, duration_ms, /*with_radar=*/false);
+}
+
+void RichUiDisplay::ShowRadarNotification(const char* notification, int duration_ms) {
+    ShowNotificationInternal(notification, duration_ms, /*with_radar=*/true);
+}
+
+void RichUiDisplay::ShowNotificationInternal(const char* notification, int duration_ms,
+                                             bool with_radar) {
     DisplayLockGuard lock(this);
     notification_text_ = notification != nullptr ? notification : "";
     if (notification_label_ == nullptr) {
         return;
+    }
+
+    // 每次都显式设置内边距和徽标可见性：后一条普通通知必须能把上一条
+    // 雷达通知留下的底部空白和图标清掉。
+    if (notification_radar_badge_ != nullptr) {
+        if (with_radar) {
+            lv_obj_set_style_pad_bottom(notification_label_, kRadarBadgePadBottom, 0);
+            // 对齐基准是内容区底边，图标要落在多出来的内边距里，所以向下偏移。
+            lv_obj_align(notification_radar_badge_, LV_ALIGN_BOTTOM_MID, 0,
+                         kRadarBadgePadBottom - kNotificationPadBottom);
+            lv_obj_remove_flag(notification_radar_badge_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_set_style_pad_bottom(notification_label_, kNotificationPadBottom, 0);
+            lv_obj_add_flag(notification_radar_badge_, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 
     lv_label_set_text(notification_label_, notification_text_.c_str());
@@ -1860,7 +1948,14 @@ std::string RichUiDisplay::DescribeUiState() const {
     const int ring_y = pulse_ring_ != nullptr ? lv_obj_get_y(pulse_ring_) : 0;
     const int ring_w = pulse_ring_ != nullptr ? lv_obj_get_width(pulse_ring_) : 0;
     const int ring_h = pulse_ring_ != nullptr ? lv_obj_get_height(pulse_ring_) : 0;
-    char buffer[896];
+    // 状态栏小人图标与通知底部雷达徽标是否可见，供实机验证断言。
+    const bool presence_icon_visible =
+        bar_presence_label_ != nullptr && !lv_obj_has_flag(bar_presence_label_, LV_OBJ_FLAG_HIDDEN);
+    const bool radar_badge_visible =
+        notification_radar_badge_ != nullptr && notification_label_ != nullptr &&
+        !lv_obj_has_flag(notification_radar_badge_, LV_OBJ_FLAG_HIDDEN) &&
+        !lv_obj_has_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
+    char buffer[1024];
     snprintf(buffer, sizeof(buffer),
              "{\"scene\":\"%s\",\"quick_panel_open\":%s,\"quick_panel_y\":%d,"
              "\"quick_panel_h\":%d,\"screen_h\":%d,\"time_valid\":%s,"
@@ -1869,6 +1964,7 @@ std::string RichUiDisplay::DescribeUiState() const {
              "\"weather_valid\":%s,\"weather\":\"%s %.0fC %d%%\","
              "\"network_connected\":%s,\"ssid\":\"%s\","
              "\"emotion\":\"%s\",\"speaking\":%s,"
+             "\"presence_icon\":%s,\"radar_badge\":%s,"
              "\"user_text\":\"%s\",\"assistant_text\":\"%s\","
              "\"brightness\":%d,\"volume\":%d,"
              "\"battery\":{\"valid\":%s,\"level\":%d,\"charging\":%s,\"slot_hidden\":%s,"
@@ -1882,7 +1978,9 @@ std::string RichUiDisplay::DescribeUiState() const {
                  : 0,
              weather_.valid ? "true" : "false", weather_.condition.c_str(), weather_.temperature,
              weather_.humidity, network_connected_ ? "true" : "false", network_ssid_.c_str(),
-             emotion_.c_str(), speaking_active_ ? "true" : "false", user_text_.c_str(),
+             emotion_.c_str(), speaking_active_ ? "true" : "false",
+             presence_icon_visible ? "true" : "false", radar_badge_visible ? "true" : "false",
+             user_text_.c_str(),
              assistant_text_.c_str(), controls_.brightness(), controls_.volume(),
              battery_icon_ != nullptr ? "true" : "false", last_battery_level_,
              last_charging_ ? "true" : "false",

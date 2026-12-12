@@ -70,6 +70,13 @@ public:
         (void)connected;
     }
     virtual void SetSpeakingActive(bool active) { (void)active; }
+    // 雷达当前是否判定「有人」。支持状态栏图标的界面可重写；默认忽略。
+    virtual void SetPresenceDetected(bool present) { (void)present; }
+    // 由雷达触发的通知（如到来问候）。支持徽标的界面会在通知底部画雷达图标；
+    // 默认退化为普通通知，保证没有该能力的界面仍能显示文字。
+    virtual void ShowRadarNotification(const char* notification, int duration_ms = 3000) {
+        ShowNotification(notification, duration_ms);
+    }
     // Remove a matching message without clearing newer content, when supported.
     virtual void RemoveChatMessage(const char* role, const char* content) {}
     virtual void ClearChatMessages();

@@ -186,6 +186,11 @@ void PresenceService::Loop() {
 }
 
 void PresenceService::ApplyPresence(bool present, bool arrival) {
+    // 状态栏小人图标跟随雷达判定：有人显示，无人隐藏。熄屏期间也同步更新，
+    // 这样亮屏的瞬间图标就是正确的，不会先显示旧状态。
+    if (auto* display = Board::GetInstance().GetDisplay()) {
+        display->SetPresenceDetected(present);
+    }
     if (present) {
         WakeScreen();
         // 只有「离开够久后回来」才问候，见 kArrivalGapUs。
@@ -298,7 +303,8 @@ void PresenceService::SpeakGreeting() {
     // 时长按片段实际长度给：ShowNotification 会把时长钳到 1–8 s，而最长的
     // 片段有 10.2 s，所以这里统一给 8 s 的上限，字幕会比语音先消失。
     // 这是有意的取舍：宁可字幕早退，也不要一条横幅长期盖住整个 UI。
-    Board::GetInstance().GetDisplay()->ShowNotification(line.text, 8000);
+    // 用 ShowRadarNotification：横幅底部会带雷达图标，标明这句话由雷达触发。
+    Board::GetInstance().GetDisplay()->ShowRadarNotification(line.text, 8000);
     PlayClipAsync(kClipTable[index], index);
 }
 
@@ -356,7 +362,7 @@ void PresenceService::TriggerGreeting() {
         const PresenceLine& line = lines[index];
         greeting_count_.fetch_add(1);
         ESP_LOGI(TAG, "Forced greeting [%s]: %s", PresenceCategoryName(line.category), line.text);
-        Board::GetInstance().GetDisplay()->ShowNotification(line.text, 8000);
+        Board::GetInstance().GetDisplay()->ShowRadarNotification(line.text, 8000);
         PlayClipAsync(kClipTable[index], index);
     });
 }

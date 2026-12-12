@@ -50,6 +50,8 @@ public:
     void SetUpgradeProgress(int percent, size_t bytes_per_sec) override;
     void SetNetworkInfo(const std::string& ssid, bool connected) override;
     void SetSpeakingActive(bool active) override;
+    void SetPresenceDetected(bool present) override;
+    void ShowRadarNotification(const char* notification, int duration_ms = 3000) override;
     void AttachTouch(esp_lcd_touch_handle_t touch);
 
     void SetStatus(const char* status) override;
@@ -98,6 +100,11 @@ private:
     lv_obj_t* CreateLabel(lv_obj_t* parent, uint32_t color);
     void SetSceneTitle(const char* title, const char* detail, const char* hint);
 
+    // 通知横幅的统一入口。with_radar 为 true 时在横幅底部显示雷达图标。
+    void ShowNotificationInternal(const char* notification, int duration_ms, bool with_radar);
+    // 用同心圆画一个雷达图标：字库里没有雷达字形，不为一个图标再生成字体。
+    lv_obj_t* BuildRadarBadge(lv_obj_t* parent, int size, uint32_t color);
+
     // --- hardware bridges ------------------------------------------------
     // All hardware access goes through this facade; the display itself never
     // touches Board/backlight/codec. See device_controls.h for why.
@@ -141,6 +148,11 @@ private:
     lv_obj_t* bar_clock_label_ = nullptr;
     lv_obj_t* bar_volume_label_ = nullptr;
     lv_obj_t* bar_drag_hint_ = nullptr;
+    // 雷达判定「有人」时显示的小人图标，位于时钟左侧。
+    lv_obj_t* bar_presence_label_ = nullptr;
+    // 通知横幅底部的雷达徽标（横幅的子对象，随横幅一起显示/隐藏）。
+    lv_obj_t* notification_radar_badge_ = nullptr;
+    bool presence_detected_ = false;
 
     // Conversation view
     lv_obj_t* main_title_label_ = nullptr;
