@@ -85,6 +85,18 @@ if(CONFIG_ESP_BOX3_RICH_UI)
         "standby/snapshot_server.cc"
         "standby/standby_service.cc"
     )
+    if(CONFIG_RICH_UI_PRESENCE_ENABLE)
+        list(APPEND SOURCES
+            "standby/dock_radar.cc"
+            "standby/presence_content.cc"
+            "standby/presence_service.cc"
+        )
+        # 预生成的问候语音片段。文件由 scripts/gen-presence-clips.py 生成，
+        # 与 presence_content.cc 的文案一一对应。走 EMBED_FILES 而不是 SOURCES：
+        # 音频不是 C 源码，编成 _binary_* 符号即可（与 LANG_SOUNDS 同理）。
+        file(GLOB PRESENCE_CLIPS ${CMAKE_CURRENT_SOURCE_DIR}/assets/presence/*.ogg)
+        list(APPEND PRESENCE_CLIP_FILES ${PRESENCE_CLIPS})
+    endif()
     # weather_client.cc is only referenced from StandbyService under
     # CONFIG_RICH_UI_WEATHER_ENABLE, so exclude it from the build entirely when
     # weather is disabled. Compiling it unconditionally required the weather
@@ -1240,7 +1252,7 @@ if(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND MAIN_PRIV_REQUIRES_EXTRA esp_driver_usb_serial_jtag)
 endif()
 idf_component_register(SRCS ${SOURCES}
-                    EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS}
+                    EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS} ${PRESENCE_CLIP_FILES}
                     INCLUDE_DIRS ${INCLUDE_DIRS}
                     WHOLE_ARCHIVE
                     PRIV_REQUIRES

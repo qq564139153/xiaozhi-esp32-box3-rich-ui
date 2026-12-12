@@ -88,6 +88,9 @@ public:
     // "GPIO<n>=<mV>" separated by commas. Diagnostic only: used to identify the
     // divider empirically by comparing readings with and without a battery.
     virtual std::string ProbeAdcPins() { return std::string(); }
+    // 可选的人体存在传感器（毫米波雷达）。没有传感器、或协议未确认时返回
+    // nullptr；核心代码必须按「能力可能不存在」处理，不得假定它一定可用。
+    virtual class PresenceSensor* GetPresenceSensor() { return nullptr; }
     virtual std::string GetSystemInfoJson();
     static const char* ResetReasonName(esp_reset_reason_t reason);
     virtual void SetPowerSaveLevel(PowerSaveLevel level) = 0;

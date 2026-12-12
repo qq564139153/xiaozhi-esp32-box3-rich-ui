@@ -10,6 +10,9 @@
 #include "settings.h"
 #if CONFIG_ESP_BOX3_RICH_UI
 #include "standby/snapshot_server.h"
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+#include "standby/presence_service.h"
+#endif
 #include "standby/standby_service.h"
 #endif
 #include "system_info.h"
@@ -1165,6 +1168,10 @@ void Application::HandleStateChangedEvent() {
 
 #if CONFIG_ESP_BOX3_RICH_UI
     StandbyService::GetInstance().OnDeviceStateChanged(new_state);
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+    // 只有 idle 才允许熄屏：对话中黑屏会把字幕掐掉。
+    PresenceService::GetInstance().OnDeviceStateChanged(static_cast<int>(new_state));
+#endif
 #endif
 }
 

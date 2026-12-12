@@ -10,12 +10,18 @@
 #include "button.h"
 #include "config.h"
 #include "esp_lcd_ili9341.h"
+#if CONFIG_ESP_BOX3_RICH_UI
+#include "standby/dock_radar.h"
+#include "standby/presence_service.h"
+#endif
 
 #include <driver/i2c_master.h>
 #include <driver/spi_common.h>
 #include <esp_adc/adc_oneshot.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_log.h>
+
+#include <memory>
 #if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
 #include <esp_lcd_touch_gt911.h>
 #include <esp_lcd_touch_tt21100.h>
@@ -57,6 +63,10 @@ private:
     i2c_master_bus_handle_t dock_i2c_bus_ = nullptr;
     Button boot_button_;
     Display* display_;
+#if CONFIG_ESP_BOX3_RICH_UI
+    // 底座雷达。探测失败时保持 nullptr，PresenceService 会退回空闲超时。
+    std::unique_ptr<DockRadarSensor> dock_radar_;
+#endif
 #if CONFIG_ESP_BOX3_RICH_UI && CONFIG_RICH_UI_TOUCH_ENABLE
     esp_lcd_panel_io_handle_t touch_io_ = nullptr;
     esp_lcd_touch_handle_t touch_ = nullptr;
@@ -157,6 +167,14 @@ private:
         // the dock bus. 0x28 is not in the BSP's dock list; log it so the address
         // is visible in the boot log rather than guessed at.
         ESP_LOGI(TAG, "Dock bus: 0x38 expected = AHT30 humiture; 0x28 unidentified");
+
+#if CONFIG_ESP_BOX3_RICH_UI
+        // 探测底座雷达。必须放在总线建好之后：驱动只做地址探测，不写任何
+        // 寄存器（协议未确认），失败也不影响开机。
+        dock_radar_ = std::make_unique<DockRadarSensor>(dock_i2c_bus_);
+        dock_radar_->Initialize();
+        PresenceService::GetInstance().Initialize(dock_radar_.get());
+#endif
 
         // The ESP32-S3-BOX-3-SENSOR base has an 18650 slot but no I2C fuel gauge
         // (no 0x55/0x34 answered), so a battery level can only come from an ADC
@@ -411,6 +429,12 @@ public:
         static PwmBacklight backlight(DISPLAY_BACKLIGHT_PIN, DISPLAY_BACKLIGHT_OUTPUT_INVERT);
         return &backlight;
     }
+
+#if CONFIG_ESP_BOX3_RICH_UI
+    // 供 /radar 诊断端点使用：确认型号前，需要直接读寄存器来看哪些值会随
+    // 人在不在而变化。没有底座时返回 nullptr，端点据此返回 "no radar"。
+    virtual PresenceSensor* GetPresenceSensor() override { return dock_radar_.get(); }
+#endif
 };
 
 DECLARE_BOARD(EspBox3Board);

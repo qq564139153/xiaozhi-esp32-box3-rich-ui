@@ -1038,6 +1038,28 @@ if ESP_BOX3_RICH_UI
         bool "Dim backlight at night"
         default n
 
+    config RICH_UI_PRESENCE_ENABLE
+        bool "Presence-driven screen and greetings (needs a radar on the sensor base)"
+        default y
+        help
+            Drive the backlight and the spoken greeting from the radar on the
+            optional ESP32-S3-BOX-3-SENSOR base. The radar protocol on that base
+            is not publicly documented, so until it is identified the service
+            degrades to the idle timeout and says nothing; the build stays
+            functional either way.
+
+    config RICH_UI_PRESENCE_SCREEN_OFF_SEC
+        int "Seconds without presence before the screen turns off"
+        default 60
+        range 5 3600
+        depends on RICH_UI_PRESENCE_ENABLE
+
+    config RICH_UI_PRESENCE_GREET_COOLDOWN_SEC
+        int "Minimum seconds between two spoken greetings"
+        default 180
+        range 10 86400
+        depends on RICH_UI_PRESENCE_ENABLE
+
     config RICH_UI_RAIN_SNOW_FX
         bool "Rain/snow particles in ambient mode"
         default y

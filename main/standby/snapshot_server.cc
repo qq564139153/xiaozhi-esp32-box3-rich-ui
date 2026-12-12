@@ -3,6 +3,10 @@
 #include "application.h"
 #include "assets/lang_config.h"
 #include "board.h"
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+#include "presence_sensor.h"
+#include "presence_service.h"
+#endif
 
 #include <cJSON.h>
 #include <esp_log.h>
@@ -58,6 +62,8 @@ bool SnapshotServer::Start(Display* display) {
         {.uri = "/state", .method = HTTP_GET, .handler = StateHandler, .user_ctx = this},
         {.uri = "/adc", .method = HTTP_GET, .handler = AdcHandler, .user_ctx = this},
         {.uri = "/notify", .method = HTTP_GET, .handler = NotifyHandler, .user_ctx = this},
+        {.uri = "/presence", .method = HTTP_GET, .handler = PresenceHandler, .user_ctx = this},
+        {.uri = "/radar", .method = HTTP_GET, .handler = RadarHandler, .user_ctx = this},
     };
     for (const auto& handler : handlers) {
         if (httpd_register_uri_handler(server_, &handler) != ESP_OK) {
@@ -170,6 +176,79 @@ esp_err_t SnapshotServer::NotifyHandler(httpd_req_t* request) {
     snprintf(response, sizeof(response), "{\"ok\":true,\"chimes\":%d}", repeat);
     httpd_resp_set_type(request, "application/json");
     return httpd_resp_sendstr(request, response);
+}
+
+esp_err_t SnapshotServer::PresenceHandler(httpd_req_t* request) {
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+    // 报告「有人/无人」判定与统计。?greet=1 会立刻强制一次问候，用来在雷达
+    // 协议未确认时也能实机验证「亮屏 + 出声 + 出字幕」整条链路。
+    char query[64] = {0};
+    if (httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK) {
+        char value[16] = {0};
+        if (httpd_query_key_value(query, "greet", value, sizeof(value)) == ESP_OK &&
+            strcmp(value, "1") == 0) {
+            PresenceService::GetInstance().TriggerGreeting();
+        }
+    }
+    const std::string state = PresenceService::GetInstance().DescribeState();
+    httpd_resp_set_type(request, "application/json");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return httpd_resp_send(request, state.c_str(), state.size());
+#else
+    httpd_resp_set_type(request, "application/json");
+    return httpd_resp_sendstr(request, "{\"error\":\"presence disabled\"}");
+#endif
+}
+
+esp_err_t SnapshotServer::RadarHandler(httpd_req_t* request) {
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+    // 读原始寄存器：?reg=<十进制>&count=<十进制>。确认雷达型号时用来观察哪些
+    // 寄存器会随人在不在而变化。
+    auto* sensor = Board::GetInstance().GetPresenceSensor();
+    if (sensor == nullptr) {
+        httpd_resp_set_type(request, "application/json");
+        return httpd_resp_sendstr(request, "{\"error\":\"no radar\"}");
+    }
+
+    int reg = 0;
+    int count = 16;
+    char query[64] = {0};
+    if (httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK) {
+        char value[16] = {0};
+        if (httpd_query_key_value(query, "reg", value, sizeof(value)) == ESP_OK) {
+            reg = atoi(value);
+        }
+        if (httpd_query_key_value(query, "count", value, sizeof(value)) == ESP_OK) {
+            count = atoi(value);
+        }
+    }
+    reg = std::clamp(reg, 0, 255);
+    count = std::clamp(count, 1, 64);
+
+    std::vector<uint8_t> buffer(static_cast<size_t>(count), 0);
+    const bool ok = sensor->DumpRegisters(static_cast<uint8_t>(reg),
+                                          static_cast<uint8_t>(count), buffer.data());
+
+    std::string out = "{\"reg\":";
+    out += std::to_string(reg);
+    out += ",\"count\":";
+    out += std::to_string(count);
+    out += ",\"ok\":";
+    out += ok ? "true" : "false";
+    out += ",\"data\":\"";
+    char hex[4];
+    for (uint8_t byte : buffer) {
+        snprintf(hex, sizeof(hex), "%02X", byte);
+        out += hex;
+    }
+    out += "\"}";
+    httpd_resp_set_type(request, "application/json");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return httpd_resp_send(request, out.c_str(), out.size());
+#else
+    httpd_resp_set_type(request, "application/json");
+    return httpd_resp_sendstr(request, "{\"error\":\"presence disabled\"}");
+#endif
 }
 
 esp_err_t SnapshotServer::TouchHandler(httpd_req_t* request) {
