@@ -22,7 +22,34 @@
 | 截图 | [`scripts/capture-snapshot.ps1`](../../scripts/capture-snapshot.ps1) | 只依赖 `/snapshot.jpg` |
 | 字体生成 | [`scripts/gen-rich-ui-fonts.ps1`](../../scripts/gen-rich-ui-fonts.ps1) | 本项目专用（字形从源码自动收集） |
 
-## 1. 一条命令：烧录并取证
+## 当你需要人配合时：用喇叭叫人
+
+有些验证必须有人在设备旁（拔插电池、看某个瞬间状态）。如果操作者已经离开电脑，
+串口日志再多也没用。`/notify` 端点会让设备用喇叭发声：
+
+```powershell
+# 默认：响亮的语音提示，重复 3 次
+Invoke-RestMethod "http://<ip>:8080/notify?repeat=3"
+
+# 短促提示音（较轻）
+Invoke-RestMethod "http://<ip>:8080/notify?sound=exclamation&repeat=5"
+
+# 完全静音，只用于测试端点是否可达
+Invoke-RestMethod "http://<ip>:8080/notify?repeat=0"
+```
+
+| 参数 | 默认 | 说明 |
+| --- | --- | --- |
+| `repeat` | 1 | 重复次数，0–10；0 表示不播放 |
+| `sound` | `welcome` | `welcome`（响亮语音）/ `exclamation`（短音）/ `popup`（轻提示） |
+
+实现细节：通过 `Application::Schedule()` 投递到主任务，**不能**在 HTTP 服务任务里直接调用
+`PlaySound()`，因为音频服务不是线程安全的。播放日志会打在串口：`Notify: playing chime N/M`。
+
+> 提示：如果设备在对话中，语音链路可能占用音频输出，提示音会被压住。这时先让对话结束
+> 再调用 `/notify`。
+
+## 一条命令：烧录并取证
 
 ```powershell
 pwsh -File scripts/flash-and-capture.ps1 -Port COM4 -Frames 4 -Tag my-change
