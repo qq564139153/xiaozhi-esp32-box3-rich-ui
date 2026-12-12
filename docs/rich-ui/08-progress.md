@@ -1,6 +1,6 @@
 # 08 项目进度台账
 
-最后更新：2026-12-12 18:25（Asia/Shanghai）— 下拉面板电池图标常显缺陷已修（§5.6）
+最后更新：2026-12-12 18:50（Asia/Shanghai）— 电池缺陷实机验证 + 注释改中文（§5.6）
 
 > 历史审计基线：2026-12-12 13:40（Asia/Shanghai）
 
@@ -561,15 +561,35 @@ y=111: x=66..77  width=12  n=4    ← 圆底收窄
   数据到达时才移除隐藏标志——状态栏此前靠「空串」表示无电池，
   与面板的「隐藏标志」两套机制并存，正是这次不一致的来源。
 
-### `/state` 新增断言字段
+### 实机验证（2026-12-12 18:40，COM4）
+
+固件 `build/xiaozhi.bin` `0x2B6310`，SHA256 `14C2C0FC…`（本节修复后的构建），已烧录，分区余量 31%。
+
+`/state` 在面板关闭与打开两种状态下都返回：
 
 ```json
 "battery":{"valid":false,"level":-1,"charging":false,
            "slot_hidden":true,"panel_slot_visible":false}
 ```
 
-`slot_hidden` / `panel_slot_visible` 取自 LVGL 对象的真实隐藏标志，
-这两格以后再出现「一个有一个没有」可以直接断言，而不是靠截图争论。
+屏幕像素用 [`scripts/verify-battery-slots.py`](../../scripts/verify-battery-slots.py) 量
+（当前会话的模型不能看图，所以「不显示」必须是测量值）：
+
+| 帧 | 面板 Wi-Fi（对照） | 面板电池槽 | 状态栏第二槽位 |
+| --- | --- | --- | --- |
+| 修复前 `mockups/actual/live-quick-panel.jpg` | 109 | **150** | 0 |
+| 修复后 `tmp/captures/panel-final-open.jpg` | 109 | **0** | 0 |
+
+脚本对旧帧直接报 FAIL 并以退出码 1 结束，对新帧退出码 0。
+
+### 一个量测陷阱（已写进脚本与 `11-debug-toolchain.md`）
+
+无电池时音量图标会右移到 `-10`，正好落在状态栏电池槽的区域里，
+所以**不能拿状态栏最右侧那一格断言电池**——那一格在两种情况下都有墨迹（约 102 px）。
+可断言的是「第二槽位」：有电池时那里是音量图标，无电池时必须为空。
+
+同理，面板没展开时「电池槽为 0」没有意义；脚本只在对照组 `panelWifi > 0`
+（面板确实展开）时才对电池槽下结论。
 
 换用带电量计的底座并覆盖 `GetBatteryLevel()` 后，同一路径会自动在两处同时显示电量，
 UI 代码无需改动。
@@ -594,8 +614,14 @@ UI 代码无需改动。
 - 必须先 `. C:\esp\esp-idf\export.ps1` 并设置 `PYTHONUTF8=1`，否则 `idf.py` 抛
   `TypeError: expected string or bytes-like object, got 'NoneType'`。
 - Host 测试 `python -m unittest discover -s scripts/tests`：`Ran 185 tests,
-  FAILED (errors=12, skipped=62)`。12 个错误全部位于 `test_build` /
-  `test_ci_selection` / `test_ogg_demuxer`，原因是 Windows 临时目录被占用、
+  FAILED (errors=12, skipped=60)`（2026-12-12 18:35 复跑）。12 个错误全部位于
+  `test_build` / `test_ci_selection` / `test_ogg_demuxer`，原因是 Windows 临时目录被占用、
   缺少 host C/C++ 工具链、系统 Git 不支持 `git init -b`。**与本项目显示/待机模块无关。**
+- 本机没有 `clang-format`。用 `pip install clang-format` 装到运行时 Python 下即可
+  （本轮装的是 23.1.5）；`quick_panel.cc/.h` 有 21 + 1 处**既有**格式违规，
+  不在本轮触碰的行上，未做批量格式化。
+- `flash-and-capture.ps1` 不给 `-Port` 时会猜「编号最大的串口」，本机猜成了 COM5
+  （实际设备在 COM4），表现为 `Failed to connect to ESP32-S3: No serial data received`。
+  **烧录失败先确认端口**，不要当成固件问题。
 - 设备 IP 会变化。用 `scripts/flash-and-capture.ps1` 自动从串口日志解析。
 - 首次联网后天气请求可能因系统时间未同步而 TLS 握手失败，60 s 后自动重试成功。

@@ -22,6 +22,7 @@
 | 截图 | [`scripts/capture-snapshot.ps1`](../../scripts/capture-snapshot.ps1) | 只依赖 `/snapshot.jpg` |
 | 布局量测 | [`scripts/verify-weather-card.py`](../../scripts/verify-weather-card.py) | 「看起来没居中」时先量再改，见下 |
 | 图标墨迹盒 | [`scripts/verify-weather-icon.py`](../../scripts/verify-weather-icon.py) | 矢量图元对齐前算清真实墨迹范围 |
+| 电池槽墨迹 | [`scripts/verify-battery-slots.py`](../../scripts/verify-battery-slots.py) | 断言「两处电池图标都不出现」，见下 |
 | 字体生成 | [`scripts/gen-rich-ui-fonts.ps1`](../../scripts/gen-rich-ui-fonts.ps1) | 本项目专用（字形从源码自动收集） |
 
 ### 「不居中 / 偏移」：先量，再改
@@ -75,6 +76,44 @@ tallest trimmed height = 36
 
 > 注意：`scripts/verify-weather-icon.py` 里的算式是 `weather_icon.cc` 的**镜像**，
 > 改了 `DrawXxx()` 的坐标必须同步改脚本，否则它会给出过期答案。
+
+### 「这个图标该不该出现」：按区域量墨迹
+
+`/state` 能报告 LVGL 对象的隐藏标志，但报告不了**屏幕上实际画出了什么**。
+`scripts/verify-battery-slots.py` 补上这一环：对一帧 `/snapshot.jpg` 的若干固定区域
+统计墨迹像素数，退出码 0 = 符合预期，1 = 有槽位不符合。
+
+```powershell
+python scripts/verify-battery-slots.py tmp/captures/panel-final-open.jpg
+```
+
+```text
+frame                                   bar2nd  barRight  panelWifi  panelBatt
+panel-final-open.jpg                         0         0        109          0
+```
+
+四列的判读：
+
+| 列 | 区域 | 含义 |
+| --- | --- | --- |
+| `bar2nd` | 状态栏 x 240..282 | **无电池时必须为 0**；有电池时这里是音量图标 |
+| `barRight` | 状态栏 x 286..320 | 电池，或无电池时的音量图标（两种情况都非 0） |
+| `panelWifi` | 面板表头 x 206..236 | **对照组**：非 0 说明面板确实展开了 |
+| `panelBatt` | 面板表头 x 238..268 | 面板电池槽，必须为 0 |
+
+两个容易量错的地方：
+
+- **不要把 `barRight` 当电池槽断言**。无电池时音量图标会右移到 `-10`，正好落进这个区域，
+  墨迹数（约 102 px）看起来像「电池还在」。
+- **面板没展开时 `panelBatt` 为 0 没有意义**。脚本因此只在 `panelWifi > 0`
+  （面板确实展开）时才对 `panelBatt` 下结论。
+
+同一个脚本对修复前的旧帧跑会直接报 FAIL：
+
+```text
+live-quick-panel.jpg                         0         0        109        150
+FAIL: live-quick-panel.jpg: 面板电池槽有墨迹 150px（应为空）
+```
 
 ## 当你需要人配合时：用喇叭叫人
 
@@ -179,12 +218,19 @@ pwsh -File scripts/flash-and-capture.ps1 -Ip 192.168.31.59 -NoFlash
   "emotion": "laughing",
   "brightness": 86,
   "volume": 90,
+  "battery": {"valid":false,"level":-1,"charging":false,
+              "slot_hidden":true,"panel_slot_visible":false},
   "free_heap": 12577527
 }
 ```
 
 几何字段是**专门为定位布局缺陷加的**：截图只能看出「框是歪的」，
 `avatar_head` 与 `pulse_ring` 的中心一算就知道差几像素（实测两者都是 `(71, 64.5)`）。
+
+`battery` 里的 `slot_hidden` 与 `panel_slot_visible` 取自 LVGL 对象的真实隐藏标志，
+用来断言「状态栏和下拉面板对同一个事实给出相同画面」。
+无电池的板子上两者应为 `true` / `false`；有电量计时两者应同时为 `false` / `true`。
+见 [`08-progress.md`](08-progress.md) §5.6。
 
 ### `GET /adc` —— 电池分压探测
 
