@@ -1,16 +1,16 @@
-"""Compute the ink box of every WeatherIconWidget kind at a given size.
+"""计算每种 WeatherIconWidget 天气在给定尺寸下的墨迹框。
 
-Mirrors the integer arithmetic in main/display/rich_ui/weather_icon.cc so the
-numbers quoted in comments and docs are measured, not guessed.
+与 main/display/rich_ui/weather_icon.cc 里的整数运算保持一致，
+让注释和文档里引用的数字是量出来的，而不是猜的。
 
-Usage: python tmp/measure_weather_icon.py [size]
+用法：python scripts/verify-weather-icon.py [size]
 """
 import sys
 
 size = int(sys.argv[1]) if len(sys.argv) > 1 else 56
 
 
-def cdiv(a, b):  # C++ integer division for non-negative operands
+def cdiv(a, b):  # 非负操作数下的 C++ 整数除法
     return a // b
 
 

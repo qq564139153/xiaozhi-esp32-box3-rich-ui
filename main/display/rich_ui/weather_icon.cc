@@ -36,30 +36,23 @@ void WeatherIconWidget::Create(lv_obj_t* parent, int size) {
 void WeatherIconWidget::Destroy() { root_ = nullptr; }
 
 void WeatherIconWidget::TrimToInk() {
-    // The glyphs are authored on a square design canvas, but their ink only
-    // covers a band of it: a rain cloud at size 56 occupies y=21..50 of the
-    // 56 px box, i.e. 21 px of dead space above the cloud and 6 below. Any
-    // layout that aligns the *box* therefore inherits a phantom margin -- at
-    // one point the cloud sat 32 px below the top of the weather card while
-    // 湿度 was pressed against the bottom edge.
+    // 这些字形画在方形设计画布上，但墨迹只占其中一条带：尺寸 56 时雨云的墨迹
+    // 落在 y=21..50，也就是云上方有 21 px 死区、下方 6 px。任何对齐「盒子」的布局
+    // 都会连带继承这块隐形边距——曾有一版云离天气卡顶 32 px，而「湿度」贴死卡底。
     //
-    // Trimmed ink height per kind at size 56 (compute them with
-    // scripts/verify-weather-icon.py rather than by hand; the numbers are not
-    // obvious): sunny 22, cloudy 20, snow 24, rain/drizzle 29, fog 31,
-    // thunder 34, partly cloudy 36. The tallest is 36, which is what the
-    // ambient card's icon slot has to fit.
+    // 尺寸 56 时各天气种类收缩后的墨迹高度（用 scripts/verify-weather-icon.py
+    // 算，不要手算，这些数字并不直观）：晴 22、阴 20、雪 24、雨/毛毛雨 29、雾 31、
+    // 雷 34、多云 36。最高的是 36，环境卡图标槽必须能放下它。
     //
-    // Shrink the widget to the ink it actually contains (and move the parts to
-    // the new origin) so alignment, centring and pixel measurements all refer
-    // to the visible shape instead of an invisible rectangle.
+    // 把控件收缩到它实际包含的墨迹（并把部件移回新原点），这样对齐、居中和
+    // 像素测量针对的都是看得见的形状，而不是一个看不见的矩形。
     const uint32_t count = lv_obj_get_child_count(root_);
     if (count == 0) {
         return;
     }
 
-    // Read the *styles*, not the coords: in LVGL 9 the coords are only filled
-    // in by the next layout pass, so reading them here would return 0 and every
-    // part would collapse onto the origin.
+    // 读样式值而不是坐标：LVGL 9 里坐标要等下一次布局才填好，这里读会拿到 0，
+    // 所有部件都会被挤到原点上。
     auto box = [](lv_obj_t* part, int32_t& x, int32_t& y, int32_t& w, int32_t& h) {
         x = lv_obj_get_style_x(part, LV_PART_MAIN);
         y = lv_obj_get_style_y(part, LV_PART_MAIN);

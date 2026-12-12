@@ -101,6 +101,7 @@ Read the closest existing implementation before adding a new one. Prefer the nar
 - Guard target-specific features with Kconfig/component rules. Do not assume every target has PSRAM or S3/P4 resources.
 - Do not manually edit generated/vendor output: `build/`, `releases/`, `managed_components/`, `components/`, `sdkconfig*`, `main/assets/lang_config.h`, or generated mmap headers.
 - Format only touched C/C++ files with the repository `.clang-format`; avoid unrelated mass formatting.
+- Comments in new or modified code must be written in Chinese. This repository is a fork: every line added or changed here is local work, so its comments (line, block, Doxygen, and log-adjacent explanations) are Chinese. Do not translate existing upstream comments that you are not otherwise changing, so diffs against upstream stay small and merges stay reviewable. Keep identifiers, API names, and protocol keywords in their original English form; explain them in Chinese rather than renaming them.
 
 ## Boards and Configuration
 

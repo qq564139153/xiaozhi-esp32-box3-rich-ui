@@ -199,11 +199,9 @@ void RichUiDisplay::BuildStatusBar() {
     battery_label_ = CreateLabel(status_bar_, kTextSecondary);
     lv_obj_set_style_text_font(battery_label_, &BUILTIN_ICON_FONT, 0);
     lv_obj_align(battery_label_, LV_ALIGN_RIGHT_MID, -8, 0);
-    // Start hidden. UpdateStatusBar() only writes this label when the board
-    // reports a battery, so without this the slot shows whatever the label was
-    // created with -- and, because the volume icon is aligned from
-    // battery_icon_ != nullptr, an icon left in the slot would also hold the
-    // volume icon 40 px away from the right edge for no reason.
+    // 默认隐藏，交给有效读数来显示，与快捷面板的电池槽保持同一套机制。
+    // 这个标签过去用「空串」表示没有电池，面板却用 HIDDEN 标志；
+    // 同一件事实用两套机制表达，正是两处画面不一致的根源。
     lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
 
     // Drag affordance: a small chevron in the bar signals that the bar is
@@ -429,15 +427,13 @@ void RichUiDisplay::BuildAmbientView() {
     lv_label_set_text(bubble_text, "我在这儿");
     lv_obj_center(bubble_text);
 
-    // --- Weather card, 112x184 per spec ----------------------------------
+    // --- 天气卡，112x184，规范尺寸 -------------------------------------------
     //
-    // Laid out as a centred flex column instead of five hard-coded y values.
-    // The old absolute positions (icon box y=10, then 70/104/132/150/168) put
-    // the ink at y=32..60 for the icon but y=171..180 for 湿度 -- 32 px of
-    // empty space at the top of the card against 4 px at the bottom, so the
-    // whole block visibly sagged. Nothing in that scheme was derived from the
-    // card height, so it could only ever be right at one font/one icon.
-    // Flex centring keeps the block balanced for every weather kind.
+    // 改成居中的 flex 纵向布局，不再写死五个 y 值。旧的绝对位置（图标盒 y=10，
+    // 然后 70/104/132/150/168）让图标的墨迹落在 y=32..60、湿度却落在 y=171..180——
+    // 卡顶空 32 px、卡底只剩 4 px，整块内容明显下坠。那套数字没有一个是从卡高 184
+    // 推导出来的，所以只在某一组字体、某一个图标下才可能碰巧对。flex 居中让内容
+    // 对任何天气种类都保持上下均衡。
     ambient_weather_card_ = CreateLayer(ambient_view_);
     lv_obj_set_pos(ambient_weather_card_, kAmbientCardX, kAmbientCardY);
     lv_obj_set_size(ambient_weather_card_, kAmbientCardWidth, kAmbientCardHeight);
@@ -451,15 +447,14 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_set_flex_align(ambient_weather_card_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_all(ambient_weather_card_, 8, 0);
-    // 4 px between rows, plus one 6 px spacer between the temperature block and
-    // the high/low/humidity trio so the two groups read as separate blocks.
+    // 行间距 4 px；温度块与下面的最高/最低/湿度三行之间再插一个 6 px 间隔层，
+    // 让两组信息读起来是分开的两块。
     lv_obj_set_style_pad_row(ambient_weather_card_, 4, 0);
 
-    // Fixed 36 px slot for the icon. The glyph is trimmed to its own ink
-    // (WeatherIconWidget::TrimToInk), so its height varies per weather kind --
-    // sun 22, cloudy 19, snow 25, rain 30, thunder 35. Without a fixed slot the
-    // temperature would jump up and down whenever the weather changed; the slot
-    // is sized to the tallest glyph so nothing is clipped either.
+    // 图标占固定 36 px 高的槽位。字形已收缩到自身墨迹
+    // （WeatherIconWidget::TrimToInk），高度随天气种类变化——晴 22、阴 19、
+    // 雪 25、雨 30、雷 35。没有固定槽位，天气一变温度行就会上下跳；
+    // 槽位按最高的字形取尺寸，同时也保证不会被裁掉。
     ambient_weather_icon_slot_ = CreateLayer(ambient_weather_card_);
     lv_obj_set_size(ambient_weather_icon_slot_, LV_PCT(100), 36);
     lv_obj_set_style_bg_opa(ambient_weather_icon_slot_, LV_OPA_TRANSP, 0);
@@ -467,7 +462,7 @@ void RichUiDisplay::BuildAmbientView() {
     ambient_weather_icon_ = std::make_unique<WeatherIconWidget>();
     ambient_weather_icon_->Create(ambient_weather_icon_slot_, 56);
     lv_obj_center(ambient_weather_icon_->root());
-    // Taps on the glyph area should behave like taps on the card.
+    // 点在图标区域上应当等同于点在卡片上。
     lv_obj_remove_flag(ambient_weather_icon_slot_, LV_OBJ_FLAG_CLICKABLE);
 
     ambient_weather_label_ = CreateLabel(ambient_weather_card_, kTextPrimary);
@@ -481,7 +476,7 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_set_style_text_align(ambient_condition_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_condition_label_, "天气 --");
 
-    // 6 px visual break between the temperature block and the numbers below.
+    // 温度块与下面三行数字之间留 6 px 的视觉间隔。
     lv_obj_t* gap = CreateLayer(ambient_weather_card_);
     lv_obj_set_size(gap, LV_PCT(100), 6);
 
@@ -1646,13 +1641,11 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
                 }
             }
         } else {
-            // No battery on this board. Push the "no data" state into the panel
-            // on every tick instead of only when an icon is being cleared:
-            // `battery_icon_` is null from the start on boards that never
-            // report a battery, so the old `battery_icon_ != nullptr` guard
-            // meant the panel was never told and kept its placeholder glyph.
-            // The guard lives here now, on the slot's own visibility flag, so
-            // both places agree regardless of whether data ever arrived.
+            // 本板没有电池。第一拍就把「无数据」推给面板，而不是只在清图标时才推：
+            // 在从不报告电池的板子上 `battery_icon_` 从一开始就是空指针，
+            // 旧的 `else if (battery_icon_ != nullptr)` 永远不成立，面板就一直停在
+            // 创建时的占位字形上。现在两个槽位都默认隐藏、只由有效读数点亮，
+            // 两处不会再出现分歧。
             if (battery_label_ != nullptr && battery_icon_ != nullptr) {
                 battery_icon_ = nullptr;
                 lv_label_set_text(battery_label_, "");

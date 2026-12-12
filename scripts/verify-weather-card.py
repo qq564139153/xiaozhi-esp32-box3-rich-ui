@@ -1,16 +1,14 @@
-"""Measure the weather card's vertical text bands against the card box.
+"""测量天气卡内各行文字的纵向墨迹带，并与卡片边框对比。
 
-Usage: python scripts/verify-weather-card.py <capture.jpg> [--expect-height 184]
+用法：python scripts/verify-weather-card.py <capture.jpg> [--expect-height 184]
 
-Prints the ink bands inside the weather card, their distance from the card's
-top and bottom edges, and whether the top and bottom margins are balanced.
+输出天气卡内的墨迹带、它们距卡片上沿和下沿的距离，以及上下余量是否均衡。
 
-The card is found by its 1 px stroke in the x band x=197..306, so the script
-measures whatever box happens to be there. If a different object occupies that
-band -- the quick panel is the common case, it draws over the ambient scene --
-the reported "card" is not the weather card at all. That produced a confident
-but meaningless "NOT BALANCED" once, so the height is checked against the
-expected 184 px and the run aborts instead of reporting a verdict.
+卡片是靠 x=197..306 这条带里的 1 px 描边找到的，所以脚本量到的其实是恰好落在
+那里的任意一个盒子。如果别的对象占了这条带——最常见的是快捷面板，它会画在
+环境场景之上——那么报出来的「卡片」根本不是天气卡。这种情况曾给出过一次
+自信但毫无意义的 "NOT BALANCED"，所以这里把高度与预期的 184 px 核对，
+不符就直接中止，而不是给出一个结论。
 """
 import sys
 
@@ -39,7 +37,7 @@ def is_stroke(p):
     return r < 90 and 30 < g < 100 and 40 < b < 130 and b > g > r
 
 
-# locate the card's top and bottom border rows in the card's x band
+# 在卡片的 x 带内定位上下两条边框所在的行
 rows = []
 for y in range(h):
     c = sum(1 for x in range(CARD_X0, CARD_X1) if is_stroke(px[x, y]))

@@ -180,11 +180,10 @@ void QuickPanel::BuildHeader(lv_obj_t* parent) {
     StyleText(battery_label_, kTextSecondary, &BUILTIN_ICON_FONT);
     lv_label_set_text(battery_label_, MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_ALERT);
     lv_obj_set_pos(battery_label_, 240, kHeaderY);
-    // Hidden until SetBatteryState(true, ...) actually delivers a reading.
-    // The glyph above is only the placeholder for the "valid" path; leaving it
-    // visible made the panel show a battery-alert icon on boards that report no
-    // battery at all (BOX-3), while the status bar slot stayed empty -- the two
-    // places disagreed about the same fact.
+    // 电池标签创建后立即隐藏，只有 SetBatteryState(true, ...) 真正送来读数才显示。
+    // 上面那个字形只是「有数据」路径的占位；把它留在可见状态，会让完全没有电池的
+    // 板子（BOX-3）在这里画出一个告警电池图标，而状态栏那一格是空的——
+    // 同一件事实在两个地方给出了相反的画面。
     lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
 }
 

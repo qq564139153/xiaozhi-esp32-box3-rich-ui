@@ -72,9 +72,8 @@ public:
     void SetMuted(bool muted);
     void SetWifiState(bool connected, const std::string& ssid);
     void SetBatteryState(bool valid, int level, bool charging);
-    // True while the header's battery slot is actually visible. Reported by
-    // /state so "the panel shows a battery but the bar does not" can be
-    // asserted instead of argued from a screenshot.
+    // 表头电池槽当前是否真的可见。由 /state 报告，这样「面板有电池图标、
+    // 状态栏没有」可以直接断言，而不必靠截图争论。
     bool BatterySlotVisible() const;
     void SetClockText(const char* text);
 

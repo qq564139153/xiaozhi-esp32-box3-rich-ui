@@ -19,8 +19,8 @@ public:
 private:
     lv_obj_t* AddPart(lv_obj_t* parent, int x, int y, int width, int height, uint32_t color,
                       int radius);
-    // Shrinks the root to the union of its parts, so callers align and centre
-    // the visible glyph instead of the design canvas. Called from SetKind().
+    // 把 root 收缩到各部件的并集，让调用方对齐、居中的是看得见的字形
+    // 而不是设计画布。由 SetKind() 调用。
     void TrimToInk();
     void DrawSun();
     void DrawCloud();

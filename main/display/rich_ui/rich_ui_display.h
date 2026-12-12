@@ -171,9 +171,8 @@ private:
     std::unique_ptr<AvatarWidget> ambient_avatar_;
     lv_obj_t* ambient_hint_label_ = nullptr;
     lv_obj_t* ambient_weather_card_ = nullptr;
-    // Fixed-height wrapper that holds the trimmed weather glyph. The glyph's
-    // own height depends on the weather kind, so without a fixed slot the
-    // temperature row would shift up and down when the weather changed.
+    // 承载收缩后天气字形的固定高度容器。字形高度取决于天气种类，
+    // 没有固定槽位的话，天气一变温度行就会上下跳。
     lv_obj_t* ambient_weather_icon_slot_ = nullptr;
     std::array<lv_obj_t*, 12> weather_particles_{};
 
@@ -222,9 +221,8 @@ private:
     // Volume icon x-offset; changes when there is no battery to show, so the icon
     // does not leave an empty slot on the right of the bar.
     int last_volume_offset_ = -50;
-    // True once the quick panel has been told "this board has no battery", so
-    // the redundant LVGL writes are not repeated on every 1 s tick. Reset when a
-    // valid reading arrives again.
+    // 快捷面板已被告知「本板无电池」之后置位，避免每秒一拍重复做 LVGL 写入；
+    // 重新拿到有效读数时复位。
     bool panel_battery_cleared_ = false;
     std::string last_ssid_;
 };
