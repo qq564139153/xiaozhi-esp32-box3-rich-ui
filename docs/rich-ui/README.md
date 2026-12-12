@@ -69,4 +69,6 @@
 - 小智官方免费服务的额度、模型和激活政策可能调整；以 `xiaozhi.me` 当前页面为准。
 - 触摸控制器按官方 BSP 方式探测：GT911（0x5D/0x14）优先，TT21100（0x24）回退；两者都失败时不影响 BOOT/语音。
 - 没有人体存在传感器时，「没人」用**空闲超时**判定；后续可接 BOX-3-SENSOR 底座的雷达。
+- 雷达交互骨架已完成，但底座 `0x28` 芯片协议未确认，**实机当前仍退回空闲超时**；
+  接手与确认型号的步骤见 [`14-presence.md`](14-presence.md)。
 - 仓库：直接使用已有 public fork [`qq564139153/xiaozhi-esp32-box3-rich-ui`](https://github.com/qq564139153/xiaozhi-esp32-box3-rich-ui)，保留上游 fork 关系与 LICENSE；`78/xiaozhi-esp32` 作为 `upstream` remote。
