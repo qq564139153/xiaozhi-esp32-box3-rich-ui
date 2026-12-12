@@ -323,11 +323,14 @@ void QuickPanel::AttachSliderDragForwarding(lv_obj_t* slider) {
     if (slider == nullptr) {
         return;
     }
-    // Sliders are fully interactive again: the earlier attempt to make the panel
-    // own all pointer input (so a vertical swipe over a slider would close the
-    // panel) left the sliders impossible to drag at all. Slider usability comes
-    // first; closing the panel is handled by the dedicated grab strip at the top
-    // of the panel, which no other control overlaps.
+    // Sliders stay ordinary LVGL sliders; the panel closes through its own grab
+    // strip, so no control shares a gesture with a slider.
+    //
+    // The visual track is only 8 px tall, which is far below the 44 px minimum
+    // touch target and made the slider feel unresponsive: a press a few pixels
+    // off the track landed on the panel instead. Extending the click area
+    // vertically keeps the thin look while giving a finger something to hit.
+    lv_obj_set_ext_click_area(slider, 14);
     lv_obj_add_flag(slider, LV_OBJ_FLAG_CLICKABLE);
 }
 
