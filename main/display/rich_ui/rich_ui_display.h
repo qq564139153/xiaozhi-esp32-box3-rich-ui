@@ -171,6 +171,10 @@ private:
     std::unique_ptr<AvatarWidget> ambient_avatar_;
     lv_obj_t* ambient_hint_label_ = nullptr;
     lv_obj_t* ambient_weather_card_ = nullptr;
+    // Fixed-height wrapper that holds the trimmed weather glyph. The glyph's
+    // own height depends on the weather kind, so without a fixed slot the
+    // temperature row would shift up and down when the weather changed.
+    lv_obj_t* ambient_weather_icon_slot_ = nullptr;
     std::array<lv_obj_t*, 12> weather_particles_{};
 
     // System view

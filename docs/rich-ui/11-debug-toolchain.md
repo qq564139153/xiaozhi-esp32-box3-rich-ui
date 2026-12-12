@@ -20,7 +20,30 @@
 | 烧录 + 取证 | [`scripts/flash-and-capture.ps1`](../../scripts/flash-and-capture.ps1) | 任意 ESP-IDF 项目可用（只依赖 `idf.py` 和 HTTP 截图） |
 | 手势注入 | [`scripts/inject-gesture.ps1`](../../scripts/inject-gesture.ps1) | 需要设备侧 `/touch` 端点，本仓库已实现 |
 | 截图 | [`scripts/capture-snapshot.ps1`](../../scripts/capture-snapshot.ps1) | 只依赖 `/snapshot.jpg` |
+| 布局量测 | [`scripts/verify-weather-card.py`](../../scripts/verify-weather-card.py) | 「看起来没居中」时先量再改，见下 |
 | 字体生成 | [`scripts/gen-rich-ui-fonts.ps1`](../../scripts/gen-rich-ui-fonts.ps1) | 本项目专用（字形从源码自动收集） |
+
+### 「不居中 / 偏移」：先量，再改
+
+布局问题靠肉眼调坐标会来回烧录很多轮。这个脚本对一张 `/snapshot.jpg` 帧做像素统计：
+先按描边色找出卡片边框上下行，再统计卡内每行墨迹距上/下边的像素数。
+
+```powershell
+python scripts/verify-weather-card.py tmp/captures/ambient-fix-03.jpg
+```
+
+```text
+card border rows: top=34 bottom=217 h=184
+  ink abs  51.. 79  top margin  17  bottom margin 138
+  ...
+top margin=17px  bottom margin=19px  imbalance=2px
+BALANCED
+gaps between bands: [9, 8, 19, 8, 9]
+```
+
+判据：`|上余量 − 下余量| ≤ 3 px` 即为居中；`gaps` 用来确认分组间隔是否生效。
+同一脚本也能对**修复前**的旧帧跑，直接给出「差 29 px」这种可引用的数字
+（`tmp/captures/burst-6.jpg` → `imbalance=29px NOT BALANCED`）。
 
 ## 当你需要人配合时：用喇叭叫人
 

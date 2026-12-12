@@ -2,8 +2,6 @@
 
 #include "ui_theme.h"
 
-#include <algorithm>
-
 namespace richui {
 
 WeatherIconWidget::~WeatherIconWidget() { Destroy(); }
@@ -36,6 +34,69 @@ void WeatherIconWidget::Create(lv_obj_t* parent, int size) {
 }
 
 void WeatherIconWidget::Destroy() { root_ = nullptr; }
+
+void WeatherIconWidget::TrimToInk() {
+    // The glyphs are authored on a square design canvas, but their ink only
+    // covers a band of it: a rain cloud at size 56 occupies y=21..50 of the
+    // 56 px box, i.e. 21 px of dead space above the cloud and 6 below. Any
+    // layout that aligns the *box* therefore inherits a phantom margin -- at
+    // one point the cloud sat 32 px below the top of the weather card while
+    // 湿度 was pressed against the bottom edge.
+    //
+    // Trimmed ink height per kind at size 56 (compute them with
+    // scripts/verify-weather-icon.py rather than by hand; the numbers are not
+    // obvious): sunny 22, cloudy 20, snow 24, rain/drizzle 29, fog 31,
+    // thunder 34, partly cloudy 36. The tallest is 36, which is what the
+    // ambient card's icon slot has to fit.
+    //
+    // Shrink the widget to the ink it actually contains (and move the parts to
+    // the new origin) so alignment, centring and pixel measurements all refer
+    // to the visible shape instead of an invisible rectangle.
+    const uint32_t count = lv_obj_get_child_count(root_);
+    if (count == 0) {
+        return;
+    }
+
+    // Read the *styles*, not the coords: in LVGL 9 the coords are only filled
+    // in by the next layout pass, so reading them here would return 0 and every
+    // part would collapse onto the origin.
+    auto box = [](lv_obj_t* part, int32_t& x, int32_t& y, int32_t& w, int32_t& h) {
+        x = lv_obj_get_style_x(part, LV_PART_MAIN);
+        y = lv_obj_get_style_y(part, LV_PART_MAIN);
+        w = lv_obj_get_style_width(part, LV_PART_MAIN);
+        h = lv_obj_get_style_height(part, LV_PART_MAIN);
+    };
+
+    int32_t x1 = 0;
+    int32_t y1 = 0;
+    int32_t x2 = 0;
+    int32_t y2 = 0;
+    box(lv_obj_get_child(root_, 0), x1, y1, x2, y2);
+    x2 += x1;
+    y2 += y1;
+    for (uint32_t i = 1; i < count; ++i) {
+        int32_t px = 0;
+        int32_t py = 0;
+        int32_t pw = 0;
+        int32_t ph = 0;
+        box(lv_obj_get_child(root_, static_cast<int32_t>(i)), px, py, pw, ph);
+        x1 = (px < x1) ? px : x1;
+        y1 = (py < y1) ? py : y1;
+        x2 = (px + pw > x2) ? px + pw : x2;
+        y2 = (py + ph > y2) ? py + ph : y2;
+    }
+
+    for (uint32_t i = 0; i < count; ++i) {
+        lv_obj_t* part = lv_obj_get_child(root_, static_cast<int32_t>(i));
+        int32_t px = 0;
+        int32_t py = 0;
+        int32_t pw = 0;
+        int32_t ph = 0;
+        box(part, px, py, pw, ph);
+        lv_obj_set_pos(part, px - x1, py - y1);
+    }
+    lv_obj_set_size(root_, x2 - x1, y2 - y1);
+}
 
 void WeatherIconWidget::SetKind(UiWeatherKind kind, bool is_day) {
     kind_ = kind;
@@ -81,6 +142,8 @@ void WeatherIconWidget::SetKind(UiWeatherKind kind, bool is_day) {
             AddPart(root_, size_ / 3, size_ / 3, size_ / 3, size_ / 3, kTextTertiary, size_ / 6);
             break;
     }
+
+    TrimToInk();
 }
 
 void WeatherIconWidget::DrawSun() {

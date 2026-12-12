@@ -199,6 +199,12 @@ void RichUiDisplay::BuildStatusBar() {
     battery_label_ = CreateLabel(status_bar_, kTextSecondary);
     lv_obj_set_style_text_font(battery_label_, &BUILTIN_ICON_FONT, 0);
     lv_obj_align(battery_label_, LV_ALIGN_RIGHT_MID, -8, 0);
+    // Start hidden. UpdateStatusBar() only writes this label when the board
+    // reports a battery, so without this the slot shows whatever the label was
+    // created with -- and, because the volume icon is aligned from
+    // battery_icon_ != nullptr, an icon left in the slot would also hold the
+    // volume icon 40 px away from the right edge for no reason.
+    lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
 
     // Drag affordance: a small chevron in the bar signals that the bar is
     // swipeable. It sits below the icons so it never competes with them.
@@ -424,6 +430,14 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_center(bubble_text);
 
     // --- Weather card, 112x184 per spec ----------------------------------
+    //
+    // Laid out as a centred flex column instead of five hard-coded y values.
+    // The old absolute positions (icon box y=10, then 70/104/132/150/168) put
+    // the ink at y=32..60 for the icon but y=171..180 for 湿度 -- 32 px of
+    // empty space at the top of the card against 4 px at the bottom, so the
+    // whole block visibly sagged. Nothing in that scheme was derived from the
+    // card height, so it could only ever be right at one font/one icon.
+    // Flex centring keeps the block balanced for every weather kind.
     ambient_weather_card_ = CreateLayer(ambient_view_);
     lv_obj_set_pos(ambient_weather_card_, kAmbientCardX, kAmbientCardY);
     lv_obj_set_size(ambient_weather_card_, kAmbientCardWidth, kAmbientCardHeight);
@@ -433,42 +447,60 @@ void RichUiDisplay::BuildAmbientView() {
     lv_obj_add_flag(ambient_weather_card_, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ambient_weather_card_, WeatherCardClickEvent, LV_EVENT_CLICKED, this);
 
+    lv_obj_set_flex_flow(ambient_weather_card_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(ambient_weather_card_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_all(ambient_weather_card_, 8, 0);
+    // 4 px between rows, plus one 6 px spacer between the temperature block and
+    // the high/low/humidity trio so the two groups read as separate blocks.
+    lv_obj_set_style_pad_row(ambient_weather_card_, 4, 0);
+
+    // Fixed 36 px slot for the icon. The glyph is trimmed to its own ink
+    // (WeatherIconWidget::TrimToInk), so its height varies per weather kind --
+    // sun 22, cloudy 19, snow 25, rain 30, thunder 35. Without a fixed slot the
+    // temperature would jump up and down whenever the weather changed; the slot
+    // is sized to the tallest glyph so nothing is clipped either.
+    ambient_weather_icon_slot_ = CreateLayer(ambient_weather_card_);
+    lv_obj_set_size(ambient_weather_icon_slot_, LV_PCT(100), 36);
+    lv_obj_set_style_bg_opa(ambient_weather_icon_slot_, LV_OPA_TRANSP, 0);
+
     ambient_weather_icon_ = std::make_unique<WeatherIconWidget>();
-    ambient_weather_icon_->Create(ambient_weather_card_, 56);
-    lv_obj_align(ambient_weather_icon_->root(), LV_ALIGN_TOP_MID, 0, 10);
+    ambient_weather_icon_->Create(ambient_weather_icon_slot_, 56);
+    lv_obj_center(ambient_weather_icon_->root());
+    // Taps on the glyph area should behave like taps on the card.
+    lv_obj_remove_flag(ambient_weather_icon_slot_, LV_OBJ_FLAG_CLICKABLE);
 
     ambient_weather_label_ = CreateLabel(ambient_weather_card_, kTextPrimary);
     lv_obj_set_style_text_font(ambient_weather_label_, &rich_ui_font_clock_28, 0);
-    lv_obj_set_width(ambient_weather_label_, kAmbientCardWidth);
-    lv_obj_set_pos(ambient_weather_label_, 0, 70);
+    lv_obj_set_width(ambient_weather_label_, LV_PCT(100));
     lv_obj_set_style_text_align(ambient_weather_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_weather_label_, "--°");
 
     ambient_condition_label_ = CreateLabel(ambient_weather_card_, kTextSecondary);
-    lv_obj_set_width(ambient_condition_label_, kAmbientCardWidth);
-    lv_obj_set_pos(ambient_condition_label_, 0, 104);
+    lv_obj_set_width(ambient_condition_label_, LV_PCT(100));
     lv_obj_set_style_text_align(ambient_condition_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_condition_label_, "天气 --");
+
+    // 6 px visual break between the temperature block and the numbers below.
+    lv_obj_t* gap = CreateLayer(ambient_weather_card_);
+    lv_obj_set_size(gap, LV_PCT(100), 6);
 
     // High / low / humidity are three independent rows, as specified.
     ambient_high_label_ = CreateLabel(ambient_weather_card_, kTextSecondary);
     lv_obj_set_style_text_font(ambient_high_label_, &rich_ui_font_12, 0);
-    lv_obj_set_width(ambient_high_label_, kAmbientCardWidth);
-    lv_obj_set_pos(ambient_high_label_, 0, 132);
+    lv_obj_set_width(ambient_high_label_, LV_PCT(100));
     lv_obj_set_style_text_align(ambient_high_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_high_label_, "最高 --°");
 
     ambient_low_label_ = CreateLabel(ambient_weather_card_, kTextSecondary);
     lv_obj_set_style_text_font(ambient_low_label_, &rich_ui_font_12, 0);
-    lv_obj_set_width(ambient_low_label_, kAmbientCardWidth);
-    lv_obj_set_pos(ambient_low_label_, 0, 150);
+    lv_obj_set_width(ambient_low_label_, LV_PCT(100));
     lv_obj_set_style_text_align(ambient_low_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_low_label_, "最低 --°");
 
     ambient_humidity_label_ = CreateLabel(ambient_weather_card_, kTextTertiary);
     lv_obj_set_style_text_font(ambient_humidity_label_, &rich_ui_font_12, 0);
-    lv_obj_set_width(ambient_humidity_label_, kAmbientCardWidth);
-    lv_obj_set_pos(ambient_humidity_label_, 0, 168);
+    lv_obj_set_width(ambient_humidity_label_, LV_PCT(100));
     lv_obj_set_style_text_align(ambient_humidity_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_text(ambient_humidity_label_, "湿度 --%");
 
@@ -1595,6 +1627,7 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
             if (battery_label_ != nullptr && battery_icon_ != icon) {
                 battery_icon_ = icon;
                 lv_label_set_text(battery_label_, icon);
+                lv_obj_remove_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
             }
             if (quick_panel_ != nullptr) {
                 quick_panel_->SetBatteryState(true, battery_level, charging);
@@ -1614,6 +1647,7 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
         } else if (battery_label_ != nullptr && battery_icon_ != nullptr) {
             battery_icon_ = nullptr;
             lv_label_set_text(battery_label_, "");
+            lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
             if (quick_panel_ != nullptr) {
                 quick_panel_->SetBatteryState(false, 0, false);
             }
@@ -1822,7 +1856,7 @@ std::string RichUiDisplay::DescribeUiState() const {
     const int ring_y = pulse_ring_ != nullptr ? lv_obj_get_y(pulse_ring_) : 0;
     const int ring_w = pulse_ring_ != nullptr ? lv_obj_get_width(pulse_ring_) : 0;
     const int ring_h = pulse_ring_ != nullptr ? lv_obj_get_height(pulse_ring_) : 0;
-    char buffer[768];
+    char buffer[896];
     snprintf(buffer, sizeof(buffer),
              "{\"scene\":\"%s\",\"quick_panel_open\":%s,\"quick_panel_y\":%d,"
              "\"quick_panel_h\":%d,\"screen_h\":%d,\"time_valid\":%s,"
@@ -1832,7 +1866,9 @@ std::string RichUiDisplay::DescribeUiState() const {
              "\"network_connected\":%s,\"ssid\":\"%s\","
              "\"emotion\":\"%s\",\"speaking\":%s,"
              "\"user_text\":\"%s\",\"assistant_text\":\"%s\","
-             "\"brightness\":%d,\"volume\":%d,\"free_heap\":%u}",
+             "\"brightness\":%d,\"volume\":%d,"
+             "\"battery\":{\"valid\":%s,\"level\":%d,\"charging\":%s,\"slot_hidden\":%s},"
+             "\"free_heap\":%u}",
              scene, quick_open ? "true" : "false", quick_y, quick_h, height_,
              time_.valid ? "true" : "false", head_x, head_y, head_w, head_h, ring_x, ring_y, ring_w,
              ring_h,
@@ -1843,6 +1879,11 @@ std::string RichUiDisplay::DescribeUiState() const {
              weather_.humidity, network_connected_ ? "true" : "false", network_ssid_.c_str(),
              emotion_.c_str(), speaking_active_ ? "true" : "false", user_text_.c_str(),
              assistant_text_.c_str(), controls_.brightness(), controls_.volume(),
+             battery_icon_ != nullptr ? "true" : "false", last_battery_level_,
+             last_charging_ ? "true" : "false",
+             battery_label_ != nullptr && lv_obj_has_flag(battery_label_, LV_OBJ_FLAG_HIDDEN)
+                 ? "true"
+                 : "false",
              static_cast<unsigned>(esp_get_free_heap_size()));
     return std::string(buffer);
 }
