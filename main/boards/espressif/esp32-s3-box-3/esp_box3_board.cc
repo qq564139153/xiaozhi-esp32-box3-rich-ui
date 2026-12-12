@@ -9,6 +9,7 @@
 #include "application.h"
 #include "button.h"
 #include "config.h"
+#include "dock_battery.h"
 #include "esp_lcd_ili9341.h"
 #if CONFIG_ESP_BOX3_RICH_UI
 #include "standby/dock_radar.h"
@@ -17,7 +18,6 @@
 
 #include <driver/i2c_master.h>
 #include <driver/spi_common.h>
-#include <esp_adc/adc_oneshot.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_log.h>
 
@@ -61,6 +61,8 @@ private:
     i2c_master_bus_handle_t i2c_bus_;
     // Separate bus for the optional Sensor base (battery, radar, IR, SD).
     i2c_master_bus_handle_t dock_i2c_bus_ = nullptr;
+    // 底座电池读取器；底座不在位时保持 nullptr。
+    std::unique_ptr<DockBattery> dock_battery_;
     Button boot_button_;
     Display* display_;
 #if CONFIG_ESP_BOX3_RICH_UI
@@ -176,46 +178,15 @@ private:
         PresenceService::GetInstance().Initialize(dock_radar_.get());
 #endif
 
-        // The ESP32-S3-BOX-3-SENSOR base has an 18650 slot but no I2C fuel gauge
-        // (no 0x55/0x34 answered), so a battery level can only come from an ADC
-        // divider. Probe the free ADC1 pins once and log the raw millivolts:
-        // comparing readings with and without a battery identifies the divider
-        // empirically instead of guessing a channel.
-        ProbeBatteryAdc();
-    }
-
-    // Reads candidate ADC1 pins and logs millivolts. Diagnostic only.
-    void ProbeBatteryAdc() {
-        // ADC1 channels 0..9 map to GPIO1..GPIO10 on ESP32-S3. Skip pins already
-        // used by audio/display in this board: GPIO2 (MCLK), GPIO4 (LCD DC),
-        // GPIO5 (LCD CS), GPIO6 (LCD data), GPIO7 (PCLK), GPIO8 (I2C SDA),
-        // GPIO9 (SD D0). What remains is where a divider could plausibly live.
-        static const int candidates[] = {1, 3, 10};
-        adc_oneshot_unit_handle_t unit = nullptr;
-        adc_oneshot_unit_init_cfg_t init_cfg = {};
-        init_cfg.unit_id = ADC_UNIT_1;
-        init_cfg.ulp_mode = ADC_ULP_MODE_DISABLE;
-        if (adc_oneshot_new_unit(&init_cfg, &unit) != ESP_OK) {
-            ESP_LOGW(TAG, "ADC probe unavailable");
-            return;
-        }
-        adc_oneshot_chan_cfg_t chan_cfg = {};
-        chan_cfg.atten = ADC_ATTEN_DB_12;
-        chan_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
-
-        for (int gpio : candidates) {
-            const adc_channel_t channel = static_cast<adc_channel_t>(gpio);
-            if (adc_oneshot_config_channel(unit, channel, &chan_cfg) != ESP_OK) {
-                continue;
-            }
-            int raw = 0;
-            if (adc_oneshot_read(unit, channel, &raw) == ESP_OK) {
-                // 12 dB attenuation gives roughly 0..3100 mV full scale.
-                const int mv = static_cast<int>((static_cast<float>(raw) / 4095.0f) * 3100.0f);
-                ESP_LOGI(TAG, "ADC probe: GPIO%d raw=%d approx=%d mV", gpio, raw, mv);
+        // 底座有 18650 电池仓，电池电压经分压接到 GPIO10（ADC1 通道 9），
+        // 没有 I2C 电量计。只有底座在位（总线上有应答）才创建电池读取器，
+        // 否则 GPIO10 悬空，读数没有意义。
+        if (count > 0) {
+            dock_battery_ = std::make_unique<DockBattery>();
+            if (!dock_battery_->Initialize()) {
+                dock_battery_.reset();
             }
         }
-        adc_oneshot_del_unit(unit);
     }
 
     void InitializeSpi() {        spi_bus_config_t buscfg = {};
@@ -384,45 +355,22 @@ public:
 
     virtual Display* GetDisplay() override { return display_; }
 
-    // Diagnostic: sample the ADC1 pins that are not already used by audio or the
-    // display, and report them as millivolts. The SENSOR base has an 18650 slot
-    // but no I2C fuel gauge, so a battery divider (if present) can only be found
-    // by comparing these readings with the battery installed and removed.
-    std::string ProbeAdcPins() override {
-        // ADC1 channels 0..9 map to GPIO1..GPIO10 on ESP32-S3. Pins already used
-        // by audio/display/SD are still sampled: a divider reading on a shared pin
-        // is informative too, and excluding them by guesswork risks missing the
-        // one pin that actually carries the battery. GPIO3 is the touch interrupt
-        // and swings with touch activity, so its reading is noisy by nature.
-        static const int candidates[] = {1, 3, 10, 11, 12, 13, 14};
-        adc_oneshot_unit_handle_t unit = nullptr;
-        adc_oneshot_unit_init_cfg_t init_cfg = {};
-        init_cfg.unit_id = ADC_UNIT_1;
-        init_cfg.ulp_mode = ADC_ULP_MODE_DISABLE;
-        if (adc_oneshot_new_unit(&init_cfg, &unit) != ESP_OK) {
-            return "adc_unavailable";
+    // 底座电池。无底座或电压越界时返回 false，UI 随之隐藏电池图标。
+    // 「充电中」是由电压走势推断的（AP5056 的指示灯不接 MCU），详见 dock_battery.h。
+    bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
+        if (dock_battery_ == nullptr) {
+            return false;
         }
-        adc_oneshot_chan_cfg_t chan_cfg = {};
-        chan_cfg.atten = ADC_ATTEN_DB_12;
-        chan_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
+        return dock_battery_->Read(level, charging, discharging);
+    }
 
-        std::string out;
-        char item[32];
-        for (int gpio : candidates) {
-            const adc_channel_t channel = static_cast<adc_channel_t>(gpio);
-            if (adc_oneshot_config_channel(unit, channel, &chan_cfg) != ESP_OK) {
-                continue;
-            }
-            int raw = 0;
-            if (adc_oneshot_read(unit, channel, &raw) != ESP_OK) {
-                continue;
-            }
-            const int mv = static_cast<int>((static_cast<float>(raw) / 4095.0f) * 3100.0f);
-            snprintf(item, sizeof(item), "%sGPIO%d=%d", out.empty() ? "" : ",", gpio, mv);
-            out += item;
+    // /adc 诊断端点：返回电池分压脚毫伏、折算电池电压、电量与判定状态，
+    // 现场可以拿万用表直接对照校准分压比。
+    std::string ProbeAdcPins() override {
+        if (dock_battery_ == nullptr) {
+            return "no_dock_battery";
         }
-        adc_oneshot_del_unit(unit);
-        return out;
+        return dock_battery_->Describe();
     }
 
     virtual Backlight* GetBacklight() override {

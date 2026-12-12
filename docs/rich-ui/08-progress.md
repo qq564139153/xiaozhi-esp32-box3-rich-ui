@@ -98,7 +98,7 @@
 | --- | --- |
 | 左 | 网络图标 + 品牌/SSID/城市（环境模式显示城市） |
 | 中 | 时钟 `HH:MM`，**常显**（不再只在 idle 时出现） |
-| 右 | 音量/静音图标；电池图标**仅在 `Board::GetBatteryLevel()` 返回 `true` 时出现**（BOX-3 基础板无电量检测，故常态隐藏） |
+| 右 | 音量/静音图标；电池图标**仅在 `Board::GetBatteryLevel()` 返回 `true` 时出现**（BOX-3 装底座后经 GPIO10 分压读到电量，见 §5.6b；无底座时隐藏） |
 | 中右 | 下拉手柄（chevron），提示状态栏可滑动 |
 | 中左 | 小人图标：雷达判定「有人」时显示，无人隐藏 |
 
@@ -639,6 +639,30 @@ y=111: x=66..77  width=12  n=4    ← 圆底收窄
 
 换用带电量计的底座并覆盖 `GetBatteryLevel()` 后，同一路径会自动在两处同时显示电量，
 UI 代码无需改动。
+
+## 5.6b 底座电池图标：此前「读不到」是探测代码的错（2026-12-12 22:05，COM4 实机验证）
+
+**用户判断**：底座有型号、充满会变绿，所以电池信息应该能读到。判断正确。
+
+**根因**：旧 `/adc` 与启动探测把 GPIO 编号直接当 `adc_channel_t` 用。ESP32-S3 ADC1 通道 N =
+GPIO(N+1)，于是「GPIO1/GPIO3」实际探的是 GPIO2（MCLK）/GPIO4（LCD DC），「GPIO10」是不存在的
+通道 10（配置失败被 `continue` 吞掉）。真正的电池脚 **GPIO10（通道 9，约 4:1 分压）**从未被测过。
+旧启动探测还会把 MCLK / LCD DC 引脚切成模拟输入，已一并删除。
+
+**修法**：新增 `DockBattery`（`main/boards/espressif/esp32-s3-box-3/dock_battery.{h,cc}`），
+用 `adc_oneshot_io_to_channel()` 映射、6 dB 衰减 + 曲线拟合校准、16 次采样取中间段平均、
+锂电开路电压分段表换算电量；`EspBox3Board` 仅在底座总线有应答时创建它并覆盖
+`GetBatteryLevel()`。UI 侧原本就按 `GetBatteryLevel()` 点亮图标，无需改动。
+
+**验证**：
+- 构建通过（`xiaozhi.bin` 0x2e7040，26% 余量）；新增 `.cc` 需先 `reconfigure`（CMake `GLOB` 不自动重扫）。
+- 烧录 COM4 成功；串口 `DockBattery: Ready: GPIO10 -> ADC unit 0 channel 9, divider x4.00, calibrated=1`，无崩溃。
+- `/adc`：`GPIO10=1008mV,pack=4032mV,level=81`；`/state`：`battery.valid=true`，两槽位可见；
+  截图（`tmp/captures/dock-battery-02.jpg`）状态栏右上角出现电池图标。
+- 3 分钟连续采样电压 4028~4036 mV，平坦。
+
+**未验证**：充电中（闪电图标）与充满判定。AP5056 指示灯不接 MCU，只能靠电压走势推断，
+需要真实插拔 USB / 放电过程来确认阈值；分压比 4.0 需万用表校准。
 
 ## 5.7 对话刷新仍整屏闪一下（2026-12-12 21:30，已修，COM4 实机验证）
 

@@ -235,11 +235,17 @@ pwsh -File scripts/flash-and-capture.ps1 -Ip 192.168.31.59 -NoFlash
 ### `GET /adc` —— 电池分压探测
 
 ```json
-{"adc":"GPIO1=657,GPIO3=1225"}
+{"adc":"GPIO10=1008mV,pack=4032mV,level=81,state=discharging,valid=1"}
 ```
 
-用法：**拔电池读一次、装电池读一次，差值明显的引脚就是分压脚**。
-本项目实测两者无差异，结论见 [`13-hardware-and-base.md`](13-hardware-and-base.md) §2.2。
+字段：`GPIO10` 是分压脚毫伏，`pack` 是乘以分压比后的电池电压，`level` 是电量，
+`state` 是走势推断出的状态（`charging` / `full` / `discharging` / `unknown`）。
+**用万用表量电池，与 `pack` 对照即可校准 `kDividerRatio`。**
+
+> 旧版本这里返回 `GPIO1=…,GPIO3=…`，那是把 GPIO 号当 ADC 通道号的错读（实为 GPIO2 / GPIO4），
+> 不要据此判断电池，见 [`13-hardware-and-base.md`](13-hardware-and-base.md) §2.2。
+> 同理，`scripts/verify-battery-slots.py` 断言的是「无电池」场景，装了底座电池的设备上
+> 它会按设计报 FAIL。
 
 ## 3. 手势脚本
 

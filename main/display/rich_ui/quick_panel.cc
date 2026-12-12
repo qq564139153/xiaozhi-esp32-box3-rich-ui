@@ -501,11 +501,10 @@ void QuickPanel::UpdateBatteryLabel() {
         return;
     }
     if (!battery_valid_) {
-        // This board reports no battery at all: ESP32-S3-BOX-3 has no fuel gauge
-        // and no divider on the battery rail, so Board::GetBatteryLevel() returns
-        // false. Drawing the "battery alert" glyph in that case looked like a
-        // clipped/broken icon rather than a deliberate state, so the slot is
-        // hidden entirely.
+        // 没有可信电池读数（未接底座、没装电池或电压越界）时
+        // Board::GetBatteryLevel() 返回 false。此时画「电池告警」字形看起来像
+        // 破损图标而不是有意的状态，所以整个槽位直接隐藏。
+        // ESP32-S3-BOX-3 的底座电池经 GPIO10 分压可读，见 dock_battery.h。
         lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
         return;
     }
