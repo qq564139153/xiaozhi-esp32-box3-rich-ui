@@ -759,16 +759,16 @@ void RichUiDisplay::ApplyScene() {
     }
     if (quick_panel_ != nullptr) {
         // A conversation starting is the user's real intent, so the control
-        // centre closes rather than hiding the answer. But a swipe that just
-        // opened the panel also produces a release that can start a chat; if
-        // that raced with the open, the panel vanished the moment it appeared.
-        // The panel therefore reports a short "just opened" window during which
-        // a scene switch does not close it.
+        // centre closes rather than hiding the answer. But two things must not
+        // close it: a swipe that just opened it (the release can start a chat),
+        // and any scene switch that is not a conversation (for example leaving
+        // ambient mode). Those used to close the panel the instant it appeared.
         const bool conversation_scene =
             scene_ == UiScene::kListening || scene_ == UiScene::kThinking ||
             scene_ == UiScene::kSpeaking || scene_ == UiScene::kConnecting;
         if (quick_panel_->IsOpen()) {
             if (conversation_scene && !quick_panel_->JustOpened()) {
+                ESP_LOGW(TAG, "Scene %d started; closing quick panel", static_cast<int>(scene_));
                 quick_panel_->Close();
             } else {
                 quick_panel_->RaiseAbove();
@@ -996,6 +996,10 @@ void RichUiDisplay::GeneralClickEvent(lv_event_t* event) {
     // A tap that ended a quick-panel drag must not also start a conversation.
     // This guard is what stops "swipe down to open the panel" from simultaneously
     // starting a chat, which previously made the panel flash and disappear.
+    //
+    // The same guard must cover the ambient-mode tap: in ambient mode a tap calls
+    // ExitAmbient(), which switches scene, and the scene switch closed the panel
+    // that the same swipe had just opened.
     if (display->quick_panel_ != nullptr) {
         if (display->quick_panel_->IsOpen() || display->quick_panel_->ConsumeSwipeTapGuard()) {
             return;

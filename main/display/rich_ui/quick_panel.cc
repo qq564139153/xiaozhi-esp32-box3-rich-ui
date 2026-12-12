@@ -480,12 +480,11 @@ void QuickPanel::AnimateTo(int target_y, bool opened) {
     if (panel_ == nullptr) {
         return;
     }
-    open_ = opened;
+    // `open_` is owned exclusively by Open() and Close(); this helper only moves
+    // the pixels. Having it write the flag as well caused the state and the
+    // screen to disagree whenever an animation outlived the call that started it.
+    (void)opened;
     panel_y_ = target_y;
-    opened_at_us_ = opened ? esp_timer_get_time() : 0;
-    // Every open/close clears the drag bookkeeping. Leaving it behind made the
-    // next press inherit a stale `dragging_`/axis decision, so a swipe sometimes
-    // did nothing and the one after it worked.
     dragging_ = false;
     drag_velocity_ = 0;
 
@@ -530,15 +529,21 @@ void QuickPanel::RaiseAbove() {
 }
 
 void QuickPanel::Open() {
-    if (panel_ == nullptr || open_) {
+    if (panel_ == nullptr) {
         return;
     }
+    // No `open_` early-return: a drag that ends just short of the threshold can
+    // leave `open_` true while the panel is visually still travelling, and the
+    // next open must still snap it fully down. Open() is idempotent apart from
+    // restarting the animation, which is the desired behaviour.
     lv_anim_delete(panel_, nullptr);
     if (scrim_ != nullptr) {
         lv_anim_delete(scrim_, nullptr);
     }
     lv_obj_remove_flag(panel_, LV_OBJ_FLAG_HIDDEN);
     RaiseAbove();
+    open_ = true;
+    opened_at_us_ = esp_timer_get_time();
     AnimateTo(0, true);
 }
 
@@ -546,22 +551,25 @@ void QuickPanel::Close() {
     if (panel_ == nullptr) {
         return;
     }
-    // Cancel any in-flight open/close animation first. Without this, a Close()
-    // issued while the open animation was still running was overwritten by the
-    // animation's own final keyframe, so the panel reported closed and then
-    // snapped back open.
+    // Cancel any in-flight animation, then set the closed state directly. An
+    // earlier version animated the close and relied on the animation's final
+    // keyframe; a scene change arriving during the animation could leave `open_`
+    // true and the panel visible again, so closing is now immediate and the
+    // panel is explicitly hidden.
     lv_anim_delete(panel_, nullptr);
     if (scrim_ != nullptr) {
         lv_anim_delete(scrim_, nullptr);
     }
-    AnimateTo(-panel_height_, false);
+    open_ = false;
+    opened_at_us_ = 0;
+    panel_y_ = -panel_height_;
+    dragging_ = false;
+    lv_obj_set_y(panel_, -panel_height_);
+    lv_obj_add_flag(panel_, LV_OBJ_FLAG_HIDDEN);
     if (scrim_ != nullptr) {
         lv_obj_add_flag(scrim_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_opa(scrim_, LV_OPA_TRANSP, 0);
     }
-    lv_obj_add_flag(panel_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_y(panel_, -panel_height_);
-    dragging_ = false;
 }
 
 void QuickPanel::Toggle() {
@@ -609,29 +617,20 @@ void QuickPanel::PanelGestureEvent(lv_event_t* event) {
     lv_indev_get_point(indev, &point);
     const int64_t now = esp_timer_get_time();
 
-    // Which surface received the press decides what the gesture may do. The
-    // status bar can only reveal the panel; the panel's own grab strip can only
-    // hide it. Without this split a single drag both opened and closed the panel,
-    // because the handler was shared and always used the same baseline.
+    // Which surface the press landed on decides what the gesture may do.
     //
-    // The origin is identified by walking up to the panel rather than comparing
-    // against gesture_target_: the bar may not be attached yet when the panel is
-    // built, and LVGL delivers the event to the deepest clickable child.
-    const lv_obj_t* origin = lv_event_get_target_obj(event);
-    bool origin_in_panel = false;
-    for (const lv_obj_t* obj = origin; obj != nullptr; obj = lv_obj_get_parent(obj)) {
-        if (obj == self->panel_) {
-            origin_in_panel = true;
-            break;
-        }
-    }
-    const bool from_status_bar = !origin_in_panel;
+    // Decided by *position* and the open flag, not by walking the object tree:
+    // LVGL delivers the event to the deepest clickable child, and a parent-walk
+    // gave the wrong answer once the panel was open. `open_` is the authority on
+    // whether the panel is up; the y test only guards a drag in progress.
+    const bool press_in_panel = self->open_ && point.y < self->panel_height_;
+    const bool from_status_bar = !press_in_panel;
 
     // Sliders are ordinary LVGL sliders. Pointer routing is deliberately simple:
     // the panel closes via the dedicated grab strip at the top, so no control
     // has to share a drag gesture with a slider.
-    ESP_LOGI(TAG, "gesture code=%d origin=%p from_bar=%d open=%d dragging=%d y=%d",
-             static_cast<int>(code), static_cast<const void*>(origin), from_status_bar ? 1 : 0,
+    ESP_LOGI(TAG, "gesture code=%d in_panel=%d from_bar=%d open=%d dragging=%d y=%d",
+             static_cast<int>(code), press_in_panel ? 1 : 0, from_status_bar ? 1 : 0,
              self->open_ ? 1 : 0, self->dragging_ ? 1 : 0, point.y);
 
     switch (code) {
@@ -674,6 +673,12 @@ void QuickPanel::PanelGestureEvent(lv_event_t* event) {
             if (!self->open_) {
                 lv_obj_remove_flag(self->panel_, LV_OBJ_FLAG_HIDDEN);
                 self->RaiseAbove();
+            } else {
+                // Re-anchor so a closing drag tracks the finger from wherever it
+                // started, not from y=0. Without this the panel could only move
+                // by the finger's travel measured from the very top of the panel,
+                // so a swipe starting 20 px down barely moved it.
+                self->drag_start_panel_y_ = lv_obj_get_y(self->panel_);
             }
             break;
         case LV_EVENT_PRESSING: {
@@ -716,17 +721,25 @@ void QuickPanel::PanelGestureEvent(lv_event_t* event) {
             // delivered as a click to whatever object the finger ended on.
             self->swipe_tap_guard_until_us_ = esp_timer_get_time() + 250 * 1000;
             const int current = lv_obj_get_y(self->panel_);
-            // Single, predictable rule: the panel snaps to whichever side it is
-            // already closer to, and a decisive flick wins over position. Two
-            // earlier attempts tried to reason about drag direction and
-            // "revealed" fraction separately, and both got the open/close
-            // decision wrong for a swipe that started on a slider.
+            // The surface that received the press decides the outcome, so the
+            // rule is directional and unambiguous:
+            //   started on the status bar  -> open (downward reveal)
+            //   started inside the panel   -> close (upward dismiss)
+            // The distance check only decides the "barely moved" case; a
+            // decisive flick always wins.
             const bool flick_down = self->drag_velocity_ > kSnapVelocity;
             const bool flick_up = self->drag_velocity_ < -kSnapVelocity;
-            const bool should_open =
-                flick_down ? true : (flick_up ? false : current > -self->panel_height_ / 2);
-            ESP_LOGI(TAG, "release current_y=%d half=%d velocity=%d should_open=%d", current,
-                     -self->panel_height_ / 2, self->drag_velocity_, should_open ? 1 : 0);
+            bool should_open;
+            if (from_status_bar) {
+                should_open = flick_down || (!flick_up && current > -self->panel_height_ / 2);
+            } else {
+                should_open = !flick_up && (flick_down || current > -self->panel_height_ / 2);
+                if (flick_up) {
+                    should_open = false;
+                }
+            }
+            ESP_LOGI(TAG, "release in_panel=%d current_y=%d velocity=%d should_open=%d",
+                     press_in_panel ? 1 : 0, current, self->drag_velocity_, should_open ? 1 : 0);
             if (should_open) {
                 self->Open();
             } else {
