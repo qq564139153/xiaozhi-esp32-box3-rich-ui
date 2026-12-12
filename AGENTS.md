@@ -53,6 +53,35 @@ reusable, and keep artifacts as files rather than discarding them:
 - Project-specific skills go in the repository's `.cursor/skills/`; cross-project
   skills go in the Knowledge Hub. Do not duplicate between them.
 
+### Capture both successes and failures
+
+Distill experience from successful explorations as well as failed ones. A success
+records the working method, the exact conditions it depends on (versions, wiring,
+configuration, command lines), and how it was verified. A failure records the
+approach tried, the exact runtime symptom, the root cause or best current
+hypothesis, and why it should not be retried. Do not skip distillation because a
+task ended in failure, was abandoned, or only produced a negative result: a
+documented dead end is a valid outcome. Mark each entry honestly as verified on
+hardware, built only, or unverified.
+
+### Decide whether to keep reusable tools and scripts
+
+When a task produces a tool or script that could be used again (capture helpers,
+log parsers, flashing or build wrappers, pixel assertions, protocol probes), decide
+explicitly whether to keep it before finishing, instead of leaving it in `tmp/` by
+default or deleting it by habit:
+
+- Keep it if it is likely to be rerun, encodes non-obvious knowledge (device
+  quirks, protocol details, command-line flags), or would take real effort to
+  rewrite.
+- Promote it to `scripts/` once it is generic and works from the repository root,
+  with a short Chinese header comment stating purpose, inputs, outputs, and
+  prerequisites. Mention it in the relevant `docs/` page so it can be found.
+- If it is a one-off tied to a single experiment, leave it in `tmp/` next to the
+  evidence it produced, or delete it and say why in the final response.
+- A script that automates a repeatable procedure across projects belongs in the
+  Knowledge Hub as a skill rather than here.
+
 ### Where scratch files belong
 
 Keep every temporary artifact inside this repository under `tmp/` (already
@@ -81,6 +110,14 @@ or:
 ```text
 沉淀：触发器 0/6 命中，本次无需沉淀
 ```
+
+## Conversation Titles
+
+Every new conversation in this repository must have a Simplified Chinese title, 6 to
+15 Chinese characters, summarizing the task (for example `修复打包脚本`, not
+`Fix packaging script`). Set it once on the first turn and do not change it on later
+turns. Identifiers, chip names, and API names inside a title may stay in English only
+when a purely Chinese title would lose meaning.
 
 ## Project
 
