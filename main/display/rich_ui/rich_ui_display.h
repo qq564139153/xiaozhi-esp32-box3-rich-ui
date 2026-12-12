@@ -164,22 +164,12 @@ private:
     lv_obj_t* ambient_low_label_ = nullptr;
     lv_obj_t* ambient_humidity_label_ = nullptr;
     lv_obj_t* ambient_avatar_bubble_ = nullptr;
-    // The mini robot in ambient mode is animated too: it blinks, looks around and
-    // cycles through a few expressions, so the idle screen does not look frozen.
-    std::array<lv_obj_t*, 2> mini_eyes_{};
-    lv_obj_t* mini_mouth_ = nullptr;
-    lv_obj_t* mini_left_blush_ = nullptr;
-    lv_obj_t* mini_right_blush_ = nullptr;
-    lv_obj_t* mini_left_brow_ = nullptr;
-    lv_obj_t* mini_right_brow_ = nullptr;
-    int mini_next_blink_tick_ = 30;
-    int mini_blink_end_tick_ = -1;
-    int mini_next_mood_tick_ = 60;
-    int mini_mood_ = 0;
-    void TickMiniAvatar(int tick);
-    void ApplyMiniMood(int mood);
+    // The weather/standby screen reuses the SAME AvatarWidget as the chat screen:
+    // same tuft, body, hands, feet and gesture engine, just drawn smaller. This
+    // keeps the two screens looking like one character and avoids a second,
+    // drifting copy of the face-drawing logic.
+    std::unique_ptr<AvatarWidget> ambient_avatar_;
     lv_obj_t* ambient_hint_label_ = nullptr;
-    lv_obj_t* ambient_mini_avatar_ = nullptr;
     lv_obj_t* ambient_weather_card_ = nullptr;
     std::array<lv_obj_t*, 12> weather_particles_{};
 

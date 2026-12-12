@@ -99,9 +99,7 @@ int RandomRange(int low, int high) {
 
 AvatarWidget::~AvatarWidget() { Destroy(); }
 
-int32_t AvatarWidget::Scaled(int value, float scale) {
-    return static_cast<int32_t>(value * scale);
-}
+int32_t AvatarWidget::Scaled(int value, float scale) { return static_cast<int32_t>(value * scale); }
 
 void AvatarWidget::HeadBounds(int& x, int& y, int& w, int& h) const {
     // Derived from the constants, in screen coordinates. Reading the live object
@@ -113,9 +111,7 @@ void AvatarWidget::HeadBounds(int& x, int& y, int& w, int& h) const {
     h = Scaled(kHeadH, scale_);
 }
 
-int AvatarWidget::HeadCornerRadius() const {
-    return Scaled(avatar_cfg::HeadRadius(), scale_);
-}
+int AvatarWidget::HeadCornerRadius() const { return Scaled(avatar_cfg::HeadRadius(), scale_); }
 
 void AvatarWidget::Create(lv_obj_t* parent, int x, int y, float scale) {
     Destroy();
@@ -225,7 +221,8 @@ void AvatarWidget::BuildBody() {
     }
 }
 
-void AvatarWidget::BuildFace() {    head_ = CreateObject(root_);
+void AvatarWidget::BuildFace() {
+    head_ = CreateObject(root_);
     lv_obj_set_pos(head_, Scaled(kHeadX, scale_), Scaled(kHeadY, scale_));
     lv_obj_set_size(head_, Scaled(kHeadW, scale_), Scaled(kHeadH, scale_));
     SetPanel(head_, kPanelRaised, Scaled(avatar_cfg::HeadRadius(), scale_));
@@ -243,10 +240,10 @@ void AvatarWidget::BuildFace() {    head_ = CreateObject(root_);
     }
     lv_obj_t* face = visor_ != nullptr ? visor_ : head_;
 
-    const int eye_h = avatar_cfg::kEye == avatar_cfg::Eye::kArc ? Scaled(11, scale_)
-                                                                : Scaled(kEyeH, scale_);
-    const int eye_radius = avatar_cfg::kEye == avatar_cfg::Eye::kOval ? LV_RADIUS_CIRCLE
-                                                                     : Scaled(9, scale_);
+    const int eye_h =
+        avatar_cfg::kEye == avatar_cfg::Eye::kArc ? Scaled(11, scale_) : Scaled(kEyeH, scale_);
+    const int eye_radius =
+        avatar_cfg::kEye == avatar_cfg::Eye::kOval ? LV_RADIUS_CIRCLE : Scaled(9, scale_);
     const int eye_y = Scaled(kEyeCenterY, scale_) - eye_h / 2;
 
     left_eye_ = CreateObject(face);
@@ -431,30 +428,31 @@ void AvatarWidget::SetSmileCurve(bool enabled, uint32_t color, int width, int cu
     }
     lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
 
-    // Place the dots on a downward parabola centred under the visor. `curve`
-    // controls how deep the arc dips; `width` is the total span.
+    // Place the dots on a downward arc centred under the visor. In screen
+    // coordinates +y goes DOWN, so a smile has its centre LOWER (larger y) than
+    // its ends. An earlier version subtracted depth at the centre, which lifted
+    // it into a frown -- that is the "crying" mouth the user reported.
     //
-    // Dot size and spacing are tuned so the row reads as a continuous curve
-    // rather than as an ellipsis: at 4 px with an 8 px pitch the gaps are wider
-    // than the dots and it looked like "...". Seven dots at a tighter pitch close
-    // the gaps without needing a real path.
+    // Derive the depth from the arc sweep angle, and keep the span centred on
+    // the visor. Seven dots at a tight pitch read as a continuous curve at this
+    // resolution, without the stroke-location problems of lv_arc.
     const int span = std::max(18, width);
-    const int depth = std::clamp(curve / 8, 2, 7);
-    const int dot_size = std::max(3, static_cast<int>(Scaled(4, scale_)));
-    const int centre_x = (kVisorW - span) / 2 + span / 2;
-    const int base_y = kMouthY + depth / 2;
+    const int depth = std::clamp(curve / 6, 3, 9);  // pixels the centre dips
+    const int dot_size = std::max(3, static_cast<int>(Scaled(5, scale_)));
+    const int centre_x = kVisorW / 2;
+    // Ends of the smile sit at kMouthY; the centre dips `depth` px below them.
+    const int end_y = kMouthY;
 
     for (int i = 0; i < kSmileDots; ++i) {
         lv_obj_t* dot = smile_dots_[i];
         if (dot == nullptr) {
             continue;
         }
-        // t in [-1, 1] across the span; parabola dips at the centre.
-        const float t = (kSmileDots == 1)
-                            ? 0.0f
-                            : (2.0f * i / static_cast<float>(kSmileDots - 1)) - 1.0f;
+        // t in [-1, 1] across the span; add depth where (1 - t^2) is largest.
+        const float t =
+            (kSmileDots == 1) ? 0.0f : (2.0f * i / static_cast<float>(kSmileDots - 1)) - 1.0f;
         const int x = centre_x + static_cast<int>(t * span / 2);
-        const int y = base_y - static_cast<int>(depth * (1.0f - t * t));
+        const int y = end_y + static_cast<int>(depth * (1.0f - t * t));
         lv_obj_set_size(dot, dot_size, dot_size);
         lv_obj_set_pos(dot, Scaled(x, scale_) - dot_size / 2, Scaled(y, scale_) - dot_size / 2);
         lv_obj_set_style_bg_color(dot, lv_color_hex(color), 0);
@@ -488,7 +486,8 @@ void AvatarWidget::SetLimbAngles(int arm_left, int arm_right, int leg_left, int 
     for (int i = 0; i < 2; ++i) {
         if (arms[i] != nullptr) {
             lv_obj_set_style_transform_rotation(const_cast<lv_obj_t*>(arms[i]), arm_angles[i], 0);
-            lv_obj_set_style_transform_pivot_x(const_cast<lv_obj_t*>(arms[i]), Scaled(kArmW / 2, scale_), 0);
+            lv_obj_set_style_transform_pivot_x(const_cast<lv_obj_t*>(arms[i]),
+                                               Scaled(kArmW / 2, scale_), 0);
             lv_obj_set_style_transform_pivot_y(const_cast<lv_obj_t*>(arms[i]), 0, 0);
         }
     }
@@ -497,7 +496,8 @@ void AvatarWidget::SetLimbAngles(int arm_left, int arm_right, int leg_left, int 
     for (int i = 0; i < 2; ++i) {
         if (legs[i] != nullptr) {
             lv_obj_set_style_transform_rotation(const_cast<lv_obj_t*>(legs[i]), leg_angles[i], 0);
-            lv_obj_set_style_transform_pivot_x(const_cast<lv_obj_t*>(legs[i]), Scaled(kLegW / 2, scale_), 0);
+            lv_obj_set_style_transform_pivot_x(const_cast<lv_obj_t*>(legs[i]),
+                                               Scaled(kLegW / 2, scale_), 0);
             lv_obj_set_style_transform_pivot_y(const_cast<lv_obj_t*>(legs[i]), 0, 0);
         }
     }
@@ -515,8 +515,8 @@ void AvatarWidget::ApplyMood() {
     blinking_ = false;
     blink_end_tick_ = -1;
 
-    const bool happy = mood_ == "happy" || mood_ == "laughing" || mood_ == "funny" ||
-                       mood_ == "loving";
+    const bool happy =
+        mood_ == "happy" || mood_ == "laughing" || mood_ == "funny" || mood_ == "loving";
     const bool sad = mood_ == "sad" || mood_ == "crying" || mood_ == "cancel";
     const bool angry = mood_ == "angry";
     const bool sleepy = mood_ == "sleepy";
@@ -683,8 +683,7 @@ void AvatarWidget::ApplyMood() {
     }
 
     if (tuft_ball_ != nullptr) {
-        const uint32_t color = listening_ ? avatar_cfg::kAccent
-                                          : (thinking_ ? kAmber : 0xF472B6);
+        const uint32_t color = listening_ ? avatar_cfg::kAccent : (thinking_ ? kAmber : 0xF472B6);
         lv_obj_set_style_bg_color(tuft_ball_, lv_color_hex(color), 0);
         lv_obj_set_style_shadow_color(tuft_ball_, lv_color_hex(color), 0);
     }

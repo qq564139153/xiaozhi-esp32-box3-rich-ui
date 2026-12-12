@@ -83,6 +83,7 @@ RichUiDisplay::~RichUiDisplay() {
         ui_timer_ = nullptr;
     }
     avatar_.reset();
+    ambient_avatar_.reset();
     ambient_weather_icon_.reset();
     quick_panel_.reset();
     if (root_ != nullptr) {
@@ -214,8 +215,8 @@ void RichUiDisplay::BuildStatusBar() {
     // The bar's children must not consume pointer input. Labels are clickable by
     // default in LVGL, so without this the press landed on whichever label was
     // under the finger and the swipe-to-open gesture never reached the bar.
-    lv_obj_t* bar_children[] = {network_label_, bar_left_label_, bar_clock_label_,
-                                bar_volume_label_, battery_label_, bar_drag_hint_,
+    lv_obj_t* bar_children[] = {network_label_,    bar_left_label_, bar_clock_label_,
+                                bar_volume_label_, battery_label_,  bar_drag_hint_,
                                 status_label_};
     for (lv_obj_t* child : bar_children) {
         if (child != nullptr) {
@@ -403,65 +404,12 @@ void RichUiDisplay::BuildAmbientView() {
     lv_label_set_text(ambient_date_label_, "--月--日");
 
     // Mini avatar + speech bubble, per spec §5.5.
-    ambient_mini_avatar_ = CreateLayer(ambient_view_);
-    lv_obj_set_pos(ambient_mini_avatar_, 18, 122);
-    lv_obj_set_size(ambient_mini_avatar_, 72, 54);
-    lv_obj_set_style_bg_opa(ambient_mini_avatar_, LV_OPA_TRANSP, 0);
-
-    lv_obj_t* mini_head = CreateLayer(ambient_mini_avatar_);
-    lv_obj_set_size(mini_head, 54, 46);
-    lv_obj_align(mini_head, LV_ALIGN_TOP_LEFT, 0, 4);
-    StylePanel(mini_head, kPanelRaised, 20);
-    lv_obj_set_style_border_width(mini_head, 2, 0);
-    lv_obj_set_style_border_color(mini_head, Color(kMint), 0);
-
-    lv_obj_t* mini_mask = CreateLayer(mini_head);
-    lv_obj_set_size(mini_mask, 42, 26);
-    lv_obj_align(mini_mask, LV_ALIGN_CENTER, 0, 0);
-    StylePanel(mini_mask, kAvatarMask, 12);
-
-    // Eyes, brows, cheeks and a curved mouth: the same vocabulary as the main
-    // avatar, scaled down, so the idle screen reads as the same character.
-    for (int i = 0; i < 2; ++i) {
-        lv_obj_t* eye = CreateLayer(mini_mask);
-        lv_obj_set_size(eye, 7, 10);
-        lv_obj_align(eye, i == 0 ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, i == 0 ? 8 : -8, 0);
-        StylePanel(eye, kMint, 3);
-        mini_eyes_[i] = eye;
-    }
-
-    for (int i = 0; i < 2; ++i) {
-        lv_obj_t* brow = CreateLayer(mini_mask);
-        lv_obj_set_size(brow, 8, 2);
-        lv_obj_align(brow, i == 0 ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_RIGHT, i == 0 ? 7 : -7, 3);
-        StylePanel(brow, kMint, 1, LV_OPA_70);
-        if (i == 0) {
-            mini_left_brow_ = brow;
-        } else {
-            mini_right_brow_ = brow;
-        }
-    }
-
-    mini_mouth_ = CreateLayer(mini_head);
-    lv_obj_set_size(mini_mouth_, 12, 4);
-    lv_obj_align(mini_mouth_, LV_ALIGN_BOTTOM_MID, 0, -4);
-    StylePanel(mini_mouth_, kMint, 2);
-
-    if (avatar_cfg::kBlush) {
-        for (int i = 0; i < 2; ++i) {
-            lv_obj_t* blush = CreateLayer(mini_head);
-            lv_obj_set_size(blush, 6, 4);
-            lv_obj_align(blush, i == 0 ? LV_ALIGN_BOTTOM_LEFT : LV_ALIGN_BOTTOM_RIGHT,
-                         i == 0 ? 8 : -8, -11);
-            StylePanel(blush, kAvatarBlush, 2, LV_OPA_50);
-            lv_obj_add_flag(blush, LV_OBJ_FLAG_HIDDEN);
-            if (i == 0) {
-                mini_left_blush_ = blush;
-            } else {
-                mini_right_blush_ = blush;
-            }
-        }
-    }
+    // Reuse the full AvatarWidget (tuft, body, arms, legs, blinking, gestures)
+    // at a smaller scale so the weather page shows the same live character as
+    // the chat page -- not a static, head-only sketch. The widget's base box is
+    // 150x180; at 0.42x it is ~63x76 px, which fits beside the weather card.
+    ambient_avatar_ = std::make_unique<AvatarWidget>();
+    ambient_avatar_->Create(ambient_view_, 12, 114, 0.42f);
 
     ambient_avatar_bubble_ = CreateLayer(ambient_view_);
     lv_obj_set_pos(ambient_avatar_bubble_, 100, 132);
@@ -665,8 +613,8 @@ void RichUiDisplay::ApplyFonts() {
     // that can come from the server, Wi-Fi SSID, or user configuration keeps the
     // runtime theme font so it can receive dynamic CJK glyphs.
     const std::vector<lv_obj_t*> dynamic_labels = {
-        status_label_,       notification_label_,   user_text_label_,   assistant_text_label_,
-        system_message_label_, system_code_label_, system_progress_label_, bar_left_label_,
+        status_label_,         notification_label_, user_text_label_,       assistant_text_label_,
+        system_message_label_, system_code_label_,  system_progress_label_, bar_left_label_,
     };
     for (lv_obj_t* label : dynamic_labels) {
         if (label != nullptr) {
@@ -976,8 +924,7 @@ void RichUiDisplay::OnMuteRequested(bool muted) {
 
 void RichUiDisplay::OnNightModeRequested(bool on) {
     controls_.SetNightMode(on);
-    ESP_LOGI(TAG, "Night mode %s, brightness now %d", on ? "on" : "off",
-             controls_.brightness());
+    ESP_LOGI(TAG, "Night mode %s, brightness now %d", on ? "on" : "off", controls_.brightness());
     if (quick_panel_ != nullptr) {
         quick_panel_->SetBrightness(controls_.brightness());
     }
@@ -1114,9 +1061,11 @@ void RichUiDisplay::TickEffects() {
 
     TickAvatar();
 
-    // The ambient mini robot only animates while ambient mode is visible.
-    if (scene_ == UiScene::kStandbyAmbient) {
-        TickMiniAvatar(animation_phase_ + static_cast<int>(esp_timer_get_time() / 100000));
+    // The ambient robot uses the same widget and gesture engine as the chat
+    // screen. Drive it only while ambient mode is visible so its timers do not
+    // advance behind other scenes.
+    if (scene_ == UiScene::kStandbyAmbient && ambient_avatar_ != nullptr) {
+        ambient_avatar_->Tick();
     }
 
     const int64_t now = esp_timer_get_time();
@@ -1208,9 +1157,9 @@ void RichUiDisplay::UpdateBubbleVisibility() {
     // opacity 0. Every incoming sentence therefore blanked and re-faded the
     // screen, which the eye reads as flicker at low frame rate. Bubble
     // visibility does not need a scene transition at all.
-    const bool conversation = !subtitle_hidden_ && (scene_ == UiScene::kListening ||
-                                                    scene_ == UiScene::kThinking ||
-                                                    scene_ == UiScene::kSpeaking);
+    const bool conversation =
+        !subtitle_hidden_ && (scene_ == UiScene::kListening || scene_ == UiScene::kThinking ||
+                              scene_ == UiScene::kSpeaking);
     if (user_bubble_ != nullptr) {
         const bool show = conversation && !user_text_.empty();
         if (show) {
@@ -1226,108 +1175,6 @@ void RichUiDisplay::UpdateBubbleVisibility() {
         } else {
             lv_obj_add_flag(assistant_bubble_, LV_OBJ_FLAG_HIDDEN);
         }
-    }
-}
-
-void RichUiDisplay::ApplyMiniMood(int mood) {
-    if (mini_eyes_[0] == nullptr || mini_mouth_ == nullptr) {
-        return;
-    }
-    // A small, fixed set of expressions. Cycling through them every few seconds
-    // is what keeps the idle screen from looking like a frozen picture.
-    int eye_h = 10;
-    int eye_w = 7;
-    int mouth_w = 12;
-    int mouth_h = 4;
-    bool blush = false;
-    uint32_t color = kMint;
-
-    switch (mood) {
-        case 0:  // calm
-            break;
-        case 1:  // happy: squint + wider mouth + cheeks
-            eye_h = 5;
-            mouth_w = 14;
-            mouth_h = 5;
-            blush = true;
-            break;
-        case 2:  // curious: one eye taller, mouth small
-            eye_h = 8;
-            mouth_w = 8;
-            mouth_h = 5;
-            break;
-        case 3:  // wink
-            eye_h = 10;
-            mouth_w = 12;
-            mouth_h = 5;
-            blush = true;
-            break;
-        default:
-            break;
-    }
-
-    for (int i = 0; i < 2; ++i) {
-        lv_obj_t* eye = mini_eyes_[i];
-        if (eye == nullptr) {
-            continue;
-        }
-        const int h = (mood == 3 && i == 1) ? 2 : eye_h;
-        lv_obj_set_size(eye, eye_w, h);
-        lv_obj_align(eye, i == 0 ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, i == 0 ? 8 : -8, 0);
-        // Curious looks slightly to one side.
-        if (mood == 2) {
-            lv_obj_set_style_translate_x(eye, i == 0 ? 1 : -1, 0);
-        } else {
-            lv_obj_set_style_translate_x(eye, 0, 0);
-        }
-    }
-
-    lv_obj_set_size(mini_mouth_, mouth_w, mouth_h);
-    lv_obj_align(mini_mouth_, LV_ALIGN_BOTTOM_MID, 0, -4);
-    lv_obj_set_style_bg_color(mini_mouth_, Color(color), 0);
-    // Rounder bottom edge reads as a smile at this size.
-    lv_obj_set_style_radius(mini_mouth_, mood == 1 ? 3 : 2, 0);
-
-    lv_obj_t* blushes[] = {mini_left_blush_, mini_right_blush_};
-    for (lv_obj_t* item : blushes) {
-        if (item == nullptr) {
-            continue;
-        }
-        if (blush) {
-            lv_obj_remove_flag(item, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(item, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-}
-
-void RichUiDisplay::TickMiniAvatar(int tick) {
-    if (mini_eyes_[0] == nullptr) {
-        return;
-    }
-    // Blink: brief closure, then restore whatever mood is current.
-    if (mini_blink_end_tick_ >= 0) {
-        if (tick >= mini_blink_end_tick_) {
-            mini_blink_end_tick_ = -1;
-            ApplyMiniMood(mini_mood_);
-        }
-        return;
-    }
-    if (tick >= mini_next_blink_tick_) {
-        mini_blink_end_tick_ = tick + 2;
-        mini_next_blink_tick_ = tick + 25 + static_cast<int>(esp_random() % 30);
-        for (lv_obj_t* eye : mini_eyes_) {
-            if (eye != nullptr) {
-                lv_obj_set_height(eye, 2);
-            }
-        }
-        return;
-    }
-    // Mood change every ~6-12 s.
-    if (tick >= mini_next_mood_tick_) {
-        mini_next_mood_tick_ = tick + 60 + static_cast<int>(esp_random() % 60);
-        mini_mood_ = static_cast<int>(esp_random() % 4);
-        ApplyMiniMood(mini_mood_);
     }
 }
 
@@ -1691,9 +1538,8 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
             if (muted != last_muted_ || update_all) {
                 last_muted_ = muted;
                 if (bar_volume_label_ != nullptr) {
-                    lv_label_set_text(bar_volume_label_,
-                                      muted ? MATERIAL_SYMBOLS_VOLUME_OFF
-                                            : MATERIAL_SYMBOLS_VOLUME_UP);
+                    lv_label_set_text(bar_volume_label_, muted ? MATERIAL_SYMBOLS_VOLUME_OFF
+                                                               : MATERIAL_SYMBOLS_VOLUME_UP);
                 }
                 if (quick_panel_ != nullptr) {
                     quick_panel_->SetMuted(muted);
@@ -1923,19 +1769,45 @@ bool RichUiDisplay::InjectTouchGesture(const std::vector<UiTouchPoint>& points, 
 std::string RichUiDisplay::DescribeUiState() const {
     const char* scene = "unknown";
     switch (scene_) {
-        case UiScene::kBoot: scene = "boot"; break;
-        case UiScene::kNetwork: scene = "network"; break;
-        case UiScene::kActivating: scene = "activating"; break;
-        case UiScene::kStandbyActive: scene = "standby"; break;
-        case UiScene::kStandbyAmbient: scene = "ambient"; break;
-        case UiScene::kConnecting: scene = "connecting"; break;
-        case UiScene::kListening: scene = "listening"; break;
-        case UiScene::kThinking: scene = "thinking"; break;
-        case UiScene::kSpeaking: scene = "speaking"; break;
-        case UiScene::kNotifying: scene = "notifying"; break;
-        case UiScene::kUpgrading: scene = "upgrading"; break;
-        case UiScene::kError: scene = "error"; break;
-        case UiScene::kAudioTesting: scene = "audio_testing"; break;
+        case UiScene::kBoot:
+            scene = "boot";
+            break;
+        case UiScene::kNetwork:
+            scene = "network";
+            break;
+        case UiScene::kActivating:
+            scene = "activating";
+            break;
+        case UiScene::kStandbyActive:
+            scene = "standby";
+            break;
+        case UiScene::kStandbyAmbient:
+            scene = "ambient";
+            break;
+        case UiScene::kConnecting:
+            scene = "connecting";
+            break;
+        case UiScene::kListening:
+            scene = "listening";
+            break;
+        case UiScene::kThinking:
+            scene = "thinking";
+            break;
+        case UiScene::kSpeaking:
+            scene = "speaking";
+            break;
+        case UiScene::kNotifying:
+            scene = "notifying";
+            break;
+        case UiScene::kUpgrading:
+            scene = "upgrading";
+            break;
+        case UiScene::kError:
+            scene = "error";
+            break;
+        case UiScene::kAudioTesting:
+            scene = "audio_testing";
+            break;
     }
     const bool quick_open = quick_panel_ != nullptr && quick_panel_->IsOpen();
     const int quick_y = quick_panel_ != nullptr ? quick_panel_->CurrentY() : 0;
@@ -1962,8 +1834,8 @@ std::string RichUiDisplay::DescribeUiState() const {
              "\"user_text\":\"%s\",\"assistant_text\":\"%s\","
              "\"brightness\":%d,\"volume\":%d,\"free_heap\":%u}",
              scene, quick_open ? "true" : "false", quick_y, quick_h, height_,
-             time_.valid ? "true" : "false", head_x, head_y, head_w, head_h, ring_x, ring_y,
-             ring_w, ring_h,
+             time_.valid ? "true" : "false", head_x, head_y, head_w, head_h, ring_x, ring_y, ring_w,
+             ring_h,
              pulse_ring_ != nullptr
                  ? static_cast<int>(lv_obj_get_style_radius(pulse_ring_, LV_PART_MAIN))
                  : 0,

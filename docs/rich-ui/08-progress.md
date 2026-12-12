@@ -1,6 +1,8 @@
 # 08 项目进度台账
 
-最后审计：2026-12-12 13:40（Asia/Shanghai）
+最后更新：2026-12-12 16:55（Asia/Shanghai）— 修复「哭脸嘴」+ 天气页头像升级为全身可动形象
+
+> 历史审计基线：2026-12-12 13:40（Asia/Shanghai）
 
 - 审计对象：`HEAD`（工作树含本轮富 UI 升级改动）
 - 审计方式：git 边界 → 里程碑表 → 固件二进制反证 → 串口/截图/`/state` 实机取证 → 逐条对齐
@@ -318,6 +320,61 @@ I WeatherClient: Weather updated: 22.0 C, code=51, humidity=66%
 
 构建矩阵：富 UI 开/关、**天气关**、**触摸关**、**无 assets** 全部编译通过；
 主配置 `0x2B3720`，应用分区余量 31%。
+
+---
+
+## 5.2 本轮修复：哭脸嘴 + 天气页全身头像（2026-12-12 16:55）
+
+用户反馈：页面机器人头像的嘴是**向下弯的哭脸**，需要修复；同时天气待机页的头像缺少
+小啾啾、身体和手脚，希望像聊天页一样是全身可爱形象并会动。
+
+### 缺陷 1：嘴变成哭脸（根因：`SetSmileCurve` 抛物线符号反了）
+
+`main/display/rich_ui/avatar.cc` 的 `SetSmileCurve()` 用 7 个点拼弧形笑嘴：
+```cpp
+const int y = base_y - static_cast<int>(depth * (1.0f - t * t));  // 旧代码
+```
+`1 - t²` 在中心 (`t=0`) 最大，减去 depth 让中心 y **变小**。LVGL 中 +y 向下，
+所以中心被抬高、两端低 → 实机呈现**向下弯的哭嘴**。修法：把减号改成加号，
+让中心 y **变大**（更低），并统一以 `kVisorW/2` 为对称中心、`kMouthY` 为两端基准：
+
+```cpp
+const int y = end_y + static_cast<int>(depth * (1.0f - t * t));  // 新代码：中心下沉 = 微笑
+```
+
+**客观验证**（像素分析 `tmp/verify-smile.py`，4 帧一致）：
+```
+dot clusters L->R: y = 101.4, 104.5, 106.9, 104.5, 101.4
+ends avg y=101.4   centre y=106.9   -> SMILE (downward)
+```
+中心比两端低 5.5 px，确认为向上的微笑弧，且左右完全对称。
+
+### 缺陷 2：天气页头像只有头、无小啾啾/身体/手脚/动作
+
+`BuildAmbientView()` 原先手写了一个 54×46 的「迷你头」，只有眼/眉/嘴/腮红，
+与聊天页的完整 `AvatarWidget` 是两套代码，形象不一致也没有身体动作。
+按 `embedded-ui-architecture` 的「组合优于继承 + 单一 Widget 复用」原则，
+改为直接复用 `AvatarWidget`（同一套小啾啾、身体、手、脚、眨眼、手势引擎），
+以 `scale=0.42` 绘在环境视图 `(12,114)`：
+
+```cpp
+ambient_avatar_ = std::make_unique<AvatarWidget>();
+ambient_avatar_->Create(ambient_view_, 12, 114, 0.42f);
+```
+
+`TickEffects()` 仅在环境场景可见时调用 `ambient_avatar_->Tick()`，单一时钟驱动。
+删除了旧的 `ApplyMiniMood()`/`TickMiniAvatar()` 及 8 个 mini 指针字段（净减约 100 行重复代码）。
+
+**客观验证**（`tmp/verify-ambient-avatar.py`，5 帧）：
+- 小啾啾区域 mint 像素 = 64（有头顶天线球）
+- 下身/手脚区域 mint 像素 = 170（有手和脚）
+- 面部区域 mint 像素 = 274（有眼睛和嘴）
+- 连续帧头像区域变化 53–174 px（呼吸/手势动画在运行）
+- 帧大小 13.9–14.1 KB（比之前仅头部的 12 KB 更大，内容更丰富）
+
+### 固件身份
+- `build/xiaozhi.bin` `0x2B60F0`，SHA256 `8427EC27…`，已烧录到 COM4，分区余量 31%。
+- `/state` 实机返回 `scene=standby`、`free_heap≈12.5MB`、无崩溃标记。
 
 ---
 
