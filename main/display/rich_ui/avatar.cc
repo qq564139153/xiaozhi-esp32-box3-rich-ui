@@ -286,25 +286,24 @@ void AvatarWidget::BuildFace() {
                    Scaled(kVisorY - 5, scale_));
     SetPanel(right_brow_, avatar_cfg::kPrimary, Scaled(2, scale_), LV_OPA_70);
 
-    mouth_ = CreateObject(face);
-    lv_obj_set_size(mouth_, Scaled(36, scale_), Scaled(9, scale_));
-    lv_obj_set_pos(mouth_, Scaled((kVisorW - 36) / 2, scale_), Scaled(kMouthY, scale_));
-    SetPanel(mouth_, avatar_cfg::kPrimary, Scaled(4, scale_));
+    // Mouth, reference-sheet style: a filled "bowl" (flat top, round bottom)
+    // with a little tongue inside, built from ONE circle inside a clipping
+    // box. Showing the circle's bottom cap = open smile; the top cap = frown;
+    // the whole circle = surprised "o". Speaking animates the clip height.
+    //
+    // The clip box must not scroll or clip its own padding, and the circle is
+    // positioned in clip-local coordinates.
+    mouth_clip_ = CreateObject(face);
+    lv_obj_set_size(mouth_clip_, Scaled(36, scale_), Scaled(18, scale_));
+    lv_obj_set_pos(mouth_clip_, Scaled((kVisorW - 36) / 2, scale_), Scaled(kMouthY, scale_));
+    lv_obj_set_style_clip_corner(mouth_clip_, true, 0);
 
-    // A single continuous smile line: one lv_line following a parabola, with
-    // round caps. lv_arc was rejected (its indicator sweeps from the arc centre)
-    // and so was a row of dots (read as "..." on the device, not a smile).
-    // lv_line_set_points keeps the array address, so smile_points_ is a member
-    // that lives as long as the widget.
-    smile_line_ = lv_line_create(face);
-    lv_obj_remove_style_all(smile_line_);
-    lv_obj_remove_flag(smile_line_, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_remove_flag(smile_line_, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_line_width(smile_line_, Scaled(3, scale_), 0);
-    lv_obj_set_style_line_rounded(smile_line_, true, 0);
-    lv_obj_set_style_line_color(smile_line_, lv_color_hex(avatar_cfg::kPrimary), 0);
-    lv_line_set_points_mutable(smile_line_, smile_points_.data(), smile_points_.size());
-    lv_obj_add_flag(smile_line_, LV_OBJ_FLAG_HIDDEN);
+    mouth_ = CreateObject(mouth_clip_);
+    SetPanel(mouth_, avatar_cfg::kPrimary, LV_RADIUS_CIRCLE);
+
+    tongue_ = CreateObject(mouth_);
+    SetPanel(tongue_, kAvatarBlush, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_bg_opa(tongue_, LV_OPA_80, 0);
 
     if (avatar_cfg::kBlush) {
         left_blush_ = CreateObject(head_);
@@ -351,7 +350,7 @@ void AvatarWidget::Destroy() {
     head_ = visor_ = nullptr;
     left_eye_ = right_eye_ = left_highlight_ = right_highlight_ = nullptr;
     left_brow_ = right_brow_ = mouth_ = nullptr;
-    smile_line_ = nullptr;
+    mouth_clip_ = tongue_ = nullptr;
     left_blush_ = right_blush_ = nullptr;
     tuft_stem_ = tuft_ball_ = nullptr;
 }
@@ -406,68 +405,44 @@ void AvatarWidget::ApplyEyeLook(int dx, int dy) {
     lv_obj_set_x(right_eye_, Scaled(kEyeRightX, scale_) + offset_x);
 }
 
-void AvatarWidget::ApplyMouth(uint32_t color, int width, int height) {
-    if (mouth_ == nullptr) {
+void AvatarWidget::ApplyMouthShape(int width, int depth, uint32_t color, bool show_tongue,
+                                   bool frown) {
+    if (mouth_clip_ == nullptr || mouth_ == nullptr) {
         return;
     }
-    lv_obj_set_width(mouth_, Scaled(width, scale_));
-    lv_obj_set_height(mouth_, Scaled(height, scale_));
-    lv_obj_set_x(mouth_, Scaled((kVisorW - width) / 2, scale_));
+    // One circle inside a clipping box draws every mouth in the reference set:
+    //   bowl  (smile / talk) : the circle's BOTTOM cap, `depth` px tall
+    //   frown (sad / angry)  : the circle's TOP cap
+    //   "o"   (surprised)    : depth >= width, the whole circle
+    // Speaking animates `depth`, so the bowl opens and closes like real talk.
+    const int w = std::max(10, width);
+    const int d = std::clamp(depth, 3, w);
+    const int clip_h = (depth >= w) ? w : d;
+
+    lv_obj_set_size(mouth_clip_, Scaled(w, scale_), Scaled(clip_h, scale_));
+    lv_obj_set_pos(mouth_clip_, Scaled((kVisorW - w) / 2, scale_), Scaled(kMouthY, scale_));
+
+    lv_obj_set_size(mouth_, Scaled(w, scale_), Scaled(w, scale_));
+    lv_obj_set_pos(mouth_, 0, frown ? 0 : Scaled(d - w, scale_));
     lv_obj_set_style_bg_color(mouth_, lv_color_hex(color), 0);
-}
+    // Clip the tongue to the circle's rounded silhouette.
+    lv_obj_set_style_clip_corner(mouth_, true, 0);
 
-void AvatarWidget::SetSmileCurve(bool enabled, uint32_t color, int width, int curve) {
-    if (smile_line_ == nullptr) {
-        return;
-    }
-    if (!enabled) {
-        lv_obj_add_flag(smile_line_, LV_OBJ_FLAG_HIDDEN);
-        if (mouth_ != nullptr) {
-            lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+    if (tongue_ != nullptr) {
+        // A small bump at the bottom centre, like the reference sheet: about
+        // two fifths of the bowl wide and half its depth tall. A tongue as big
+        // as the bowl turned the mouth into a pink blob on real hardware.
+        const int tw = std::max(6, w * 2 / 5);
+        const int th = std::max(3, d / 2);
+        lv_obj_set_size(tongue_, Scaled(tw, scale_), Scaled(th, scale_));
+        lv_obj_align(tongue_, LV_ALIGN_BOTTOM_MID, 0, 0);
+        if (show_tongue && !frown) {
+            lv_obj_remove_flag(tongue_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(tongue_, LV_OBJ_FLAG_HIDDEN);
         }
-        return;
     }
-    if (mouth_ != nullptr) {
-        lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
-    }
-    lv_obj_set_style_line_color(smile_line_, lv_color_hex(color), 0);
-
-    // One continuous parabola: +y is DOWN, so the centre must be LOWER (larger
-    // y) than the ends. A single rounded lv_line reads as an elegant stroke at
-    // every scale, and because the same method is called by all three pages
-    // (standby / conversation / ambient) the smile is identical everywhere.
-    const int span = std::max(18, width);
-    const int depth = std::clamp(curve / 6, 3, 9);  // pixels the centre dips
-    const int centre_x = kVisorW / 2;
-    const int end_y = kMouthY;
-
-    for (size_t i = 0; i < smile_points_.size(); ++i) {
-        const float t = (smile_points_.size() == 1)
-                            ? 0.0f
-                            : (2.0f * i / static_cast<float>(smile_points_.size() - 1)) - 1.0f;
-        const int x = centre_x + static_cast<int>(t * span / 2);
-        const int y = end_y + static_cast<int>(depth * (1.0f - t * t));
-        smile_points_[i].x = Scaled(x, scale_);
-        smile_points_[i].y = Scaled(y, scale_);
-    }
-    lv_line_set_points_mutable(smile_line_, smile_points_.data(), smile_points_.size());
-    lv_obj_remove_flag(smile_line_, LV_OBJ_FLAG_HIDDEN);
-}
-
-void AvatarWidget::ApplySmile(bool smile, int height) {
-    // Smile moods are drawn by SetSmileCurve() as one continuous lv_line. This
-    // function only styles the rectangular bar used by non-smile moods
-    // (sad / angry / surprised / thinking), and keeps the two mutually
-    // exclusive so a page can never show both a bar and a curve at once.
-    if (mouth_ == nullptr) {
-        return;
-    }
-    if (smile) {
-        lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_set_style_radius(mouth_, Scaled(std::max(2, height / 2), scale_), 0);
-        lv_obj_set_style_bg_opa(mouth_, LV_OPA_COVER, 0);
-    }
+    lv_obj_remove_flag(mouth_clip_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void AvatarWidget::SetLimbAngles(int arm_left, int arm_right, int leg_left, int leg_right) {
@@ -616,52 +591,41 @@ void AvatarWidget::ApplyMood() {
     }
 
     uint32_t mouth_color = avatar_cfg::kPrimary;
-    int mouth_w = 36;
-    int mouth_h = 9;
-    // When true, the mouth is drawn as a real curved arc instead of a bar.
-    bool use_curve = false;
-    int curve_half = 40;  // degrees swept each side of "straight down"
+    int mouth_w = 30;  // bowl width
+    int mouth_d = 10;  // bowl depth: how open the mouth is
+    bool mouth_frown = false;
+    bool mouth_tongue = false;
 
     if (happy) {
-        mouth_w = 48;
-        mouth_h = 16;
-        use_curve = true;
-        curve_half = 52;  // wide grin
+        mouth_w = 40;
+        mouth_d = 16;  // wide laughing bowl
+        mouth_tongue = true;
     } else if (sad) {
         mouth_color = kCoral;
-        mouth_w = 26;
-        mouth_h = 6;
+        mouth_w = 22;
+        mouth_d = 7;
+        mouth_frown = true;
     } else if (angry) {
         mouth_color = kCoral;
-        mouth_w = 30;
-        mouth_h = 6;
+        mouth_w = 26;
+        mouth_d = 8;
+        mouth_frown = true;
     } else if (surprised) {
         mouth_w = 14;
-        mouth_h = 14;
+        mouth_d = 16;  // depth >= width -> the full circle "o"
     } else if (thinking_) {
-        mouth_w = 22;
-        mouth_h = 6;
+        mouth_w = 18;
+        mouth_d = 6;  // small pursed mouth
     } else if (listening_) {
-        // Listening keeps the SAME curve as idle/happy -- only the colour and
-        // width change -- so the mouth never flips to a different shape between
-        // pages or scenes.
-        mouth_w = 36;
-        mouth_h = 11;
+        mouth_w = 28;
+        mouth_d = 9;
         mouth_color = avatar_cfg::kAccent;
-        use_curve = true;
-        curve_half = 40;
     } else if (!speaking_) {
-        // Idle: a gentle curved smile rather than a flat bar.
-        mouth_w = 40;
-        mouth_h = 11;
-        use_curve = true;
-        curve_half = 38;
+        mouth_w = 32;
+        mouth_d = 11;  // gentle idle smile bowl
+        mouth_tongue = true;
     }
-    ApplyMouth(mouth_color, mouth_w, mouth_h);
-    SetSmileCurve(use_curve, mouth_color, mouth_w, curve_half);
-    // Idle and happy moods get the rounded "smile" treatment; the negative and
-    // surprised moods keep a plain rounded bar so they stay readable as such.
-    ApplySmile(happy || (!sad && !angry && !surprised && !thinking_ && !speaking_), mouth_h);
+    ApplyMouthShape(mouth_w, mouth_d, mouth_color, mouth_tongue, mouth_frown);
 
     if (left_blush_ != nullptr && right_blush_ != nullptr) {
         const bool show = happy || angry || sad || confused;
@@ -799,11 +763,12 @@ void AvatarWidget::Tick() {
     if (speaking_) {
         if (tick % 2 == 0) {
             mouth_open_ = !mouth_open_;
-            // Talking is the SAME continuous curve, just deeper and wider when
-            // "open". No flat bar anywhere, so the character keeps one elegant
-            // mouth shape on every page and in every scene.
-            SetSmileCurve(true, mouth_open_ ? avatar_cfg::kAccent : avatar_cfg::kPrimary,
-                          mouth_open_ ? 44 : 34, mouth_open_ ? 54 : 36);
+            // The same bowl as idle, opening and closing: deeper and wider when
+            // open, with the tongue peeking out. That is the "talking" feel the
+            // reference sheet shows, and it is one mechanism on every page.
+            ApplyMouthShape(mouth_open_ ? 34 : 24, mouth_open_ ? 15 : 6,
+                            mouth_open_ ? avatar_cfg::kAccent : avatar_cfg::kPrimary, mouth_open_,
+                            false);
         }
     }
 

@@ -68,11 +68,12 @@ private:
     void ApplyMood();
     void ApplyEyeShape(int left_height, int right_height);
     void ApplyEyeLook(int dx, int dy);
-    void ApplyMouth(uint32_t color, int width, int height);
-    void ApplySmile(bool smile, int height);
-    // Shows the curved smile arc and hides the rectangular mouth (and vice
-    // versa). `curve` > 0 widens the arc's sweep.
-    void SetSmileCurve(bool enabled, uint32_t color, int width, int curve);
+    // One mouth mechanism for every mood and every page: a circle child inside
+    // a clipping box. Showing the circle's bottom cap reads as an open "bowl"
+    // smile (with tongue), its top cap as a frown, and the whole circle as a
+    // surprised "o". Speaking animates the clip height so the bowl opens and
+    // closes like real talking.
+    void ApplyMouthShape(int width, int depth, uint32_t color, bool show_tongue, bool frown);
     void SetLimbAngles(int arm_left, int arm_right, int leg_left, int leg_right);
     void ResetGesture();
 
@@ -105,16 +106,10 @@ private:
     lv_obj_t* right_highlight_ = nullptr;
     lv_obj_t* left_brow_ = nullptr;
     lv_obj_t* right_brow_ = nullptr;
+    // Mouth = clip box + circle + tongue (see ApplyMouthShape).
+    lv_obj_t* mouth_clip_ = nullptr;
     lv_obj_t* mouth_ = nullptr;
-    // One continuous smile line shared by all three pages (chat / listening /
-    // weather): a lv_line along a parabola, with round caps. lv_arc and a row of
-    // dots were both tried and dropped; the line is the only version that reads
-    // as an elegant, single stroke at this resolution.
-    lv_obj_t* smile_line_ = nullptr;
-    static constexpr int kSmilePoints = 13;
-    // lv_line_set_points keeps only the ADDRESS of the array, so it must live as
-    // long as the widget.
-    std::array<lv_point_precise_t, kSmilePoints> smile_points_{};
+    lv_obj_t* tongue_ = nullptr;
     lv_obj_t* left_blush_ = nullptr;
     lv_obj_t* right_blush_ = nullptr;
 
