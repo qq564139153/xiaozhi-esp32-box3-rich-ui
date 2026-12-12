@@ -39,13 +39,18 @@ import sys
 import tempfile
 from pathlib import Path
 
-# 与设备端解码路径保持一致：现有音效都是 48 kHz 单声道 opus（见
-# main/assets/common/*.ogg），沿用同一规格可以少走一条重采样分支。
-SAMPLE_RATE = 48000
+# 必须与设备端解码器的默认配置完全一致：24 kHz（codec 输出采样率）、60 ms 帧
+# （OPUS_FRAME_DURATION_MS），也就是服务器语音流的格式。
+#
+# 为什么不是 48 kHz / 20 ms：早先的版本按「现有音效都是 48 kHz」的假设生成，
+# 这个假设是错的 —— 实测 main/assets/common/*.ogg 全是 16 kHz、SILK 宽带、
+# 60 ms 帧。48 kHz + 20 ms 并混有 HYBRID/CELT 模式的片段，会让 AudioService 在
+# 播放时重开解码器和重采样器，实机上第一次播放就触发调度器崩溃
+# （LoadProhibited/LoadStoreError，位于 vTaskSwitchContext）。
+# 与解码器默认配置一致时，设备端既不用重开解码器，也不用重采样。
+SAMPLE_RATE = 24000
 CHANNELS = 1
-# 20 ms 一帧。OggDemuxer 按 opus TOC 推算帧长并交给 esp_opus_dec，
-# 20 ms 是它明确支持的档位。
-FRAME_MS = 20
+FRAME_MS = 60
 # 语音片段的码率。人声用 24 kbps 足够清晰，同时保证 20 条片段总体积远小于
 # app 分区余量。
 BITRATE = "24k"
@@ -143,28 +148,43 @@ $synth.SetOutputToNull()
 
 
 def encode_ogg(wav_path: Path, ogg_path: Path):
-    """把 WAV 重采样到 48 kHz 并编码成 ogg/opus。"""
+    """把 WAV 重采样到 24 kHz 并编码成 60 ms 帧的 ogg/opus。"""
     import av
 
+    samples_per_frame = SAMPLE_RATE * FRAME_MS // 1000
     with av.open(str(wav_path)) as source:
         source_stream = source.streams.audio[0]
+        # libopus 要求输入帧长恰好等于一个 opus 帧，所以让重采样器直接切成
+        # 60 ms（1440 个采样）一帧，最后一帧由编码器补零。
         resampler = av.AudioResampler(
             format="s16",
             layout="mono",
             rate=SAMPLE_RATE,
+            frame_size=samples_per_frame,
         )
         with av.open(str(ogg_path), "w", format="ogg") as sink:
             codec = "libopus"
             try:
-                sink.add_stream(codec, rate=SAMPLE_RATE, layout="mono")
+                # application=voip 让编码器优先选 SILK，与服务器语音流一致；
+                # frame_duration 指定 60 ms 一帧（单位是毫秒）；
+                # cutoff=8000 把带宽限制在宽带（WB），否则 24 kbps 会混入 HYBRID
+                # 模式的包。设备上实测跑过的现有音效都是纯 SILK 宽带，
+                # 人声 8 kHz 带宽也已足够，所以只出 SILK，把未验证的变量压到最少。
+                sink.add_stream(
+                    codec,
+                    rate=SAMPLE_RATE,
+                    layout="mono",
+                    options={
+                        "application": "voip",
+                        "frame_duration": str(FRAME_MS),
+                        "cutoff": "8000",
+                    },
+                )
             except Exception as exc:  # noqa: BLE001
                 raise SystemExit(f"cannot create opus encoder: {exc}") from exc
             out_stream = sink.streams.audio[0]
             # 码率写在 codec context 上；stream.bit_rate 已废弃。
             out_stream.codec_context.bit_rate = int(BITRATE.rstrip("k")) * 1000
-            # opus 编码器默认按 20 ms 一帧出包，这正是设备端
-            # OggDemuxer/esp_opus_dec 明确支持的档位，所以不额外设置 frame_size
-            # （PyAV 的 AudioCodecContext.frame_size 只读）。
 
             for frame in source.decode(source_stream):
                 for resampled in resampler.resample(frame):

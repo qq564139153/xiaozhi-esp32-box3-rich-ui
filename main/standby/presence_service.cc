@@ -26,8 +26,14 @@ namespace {
 constexpr uint32_t kPollIntervalMs = 200;
 
 // 「有人」判定去抖：连续 N 次读到有人才算有人。默认 1（不去抖），
-// 因为一旦雷达驱动确认，它自己的迟滞已经足够；确认型号后按实测再调。
+// 因为 AT581x 输出脚自带 trigger_keep 保持时间，迟滞已经足够；按实机观察再调。
 constexpr int kPresentDebounce = 1;
+
+// 「新到来」的最小离开时长：人离开超过这么久再被检测到，才算新到来，
+// 才会触发问候。AT581x 对静坐时的微动作输出会时断时续，present_ 会在
+// 有人/无人之间来回翻转；如果每次翻转都问候，只靠 180 s 冷却兜底会很吵。
+// 亮屏则不受此限制：任何时候看到人都应该亮屏。
+constexpr int64_t kArrivalGapUs = 30LL * 1000 * 1000;
 
 // 「无人」判定去抖：连续 N 次读到无人才算无人。这个值必须比有人侧更保守，
 // 因为误判成「无人」会直接黑屏，而误判成「有人」只是多亮一会儿屏。
@@ -105,6 +111,7 @@ void PresenceService::Loop() {
     int absent_streak = 0;
     bool raw_present = false;
     uint16_t distance_cm = 0;
+    int64_t first_read_us = 0;
 
     while (running_.load()) {
         bool read_ok = false;
@@ -118,6 +125,12 @@ void PresenceService::Loop() {
         }
 
         if (read_ok) {
+            // 记下第一次读到有效数据的时刻，作为「无人计时」的起点。否则开机时
+            // 前面本来就没人，last_seen_us_ 一直是 0，屏幕永远不会熄。
+            if (first_read_us == 0) {
+                first_read_us = esp_timer_get_time();
+            }
+
             // 读失败时既不加也不减 streak：保留上一次的判定，避免总线抖动
             // 把人误判成离开而黑屏。
             if (raw_present) {
@@ -130,14 +143,22 @@ void PresenceService::Loop() {
 
             const bool was_present = present_.load();
             if (!was_present && present_streak >= kPresentDebounce) {
+                // 必须在更新 last_seen_us_ 之前算离开了多久。
+                const int64_t now_us = esp_timer_get_time();
+                const int64_t previous_seen = last_seen_us_.load();
+                const bool arrival = previous_seen == 0 || now_us - previous_seen >= kArrivalGapUs;
                 present_.store(true);
-                last_seen_us_.store(esp_timer_get_time());
-                ESP_LOGI(TAG, "Presence detected (distance=%u cm)", distance_cm);
-                Application::GetInstance().Schedule([this]() { ApplyPresence(true); });
+                last_seen_us_.store(now_us);
+                ESP_LOGI(TAG, "Presence detected (distance=%u cm, arrival=%d, stack_free=%u B)",
+                         distance_cm, arrival ? 1 : 0,
+                         static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+                Application::GetInstance().Schedule(
+                    [this, arrival]() { ApplyPresence(true, arrival); });
             } else if (was_present && absent_streak >= kAbsentDebounce) {
                 present_.store(false);
-                ESP_LOGI(TAG, "Presence lost");
-                Application::GetInstance().Schedule([this]() { ApplyPresence(false); });
+                ESP_LOGI(TAG, "Presence lost (stack_free=%u B)",
+                         static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+                Application::GetInstance().Schedule([this]() { ApplyPresence(false, false); });
             } else if (raw_present && was_present) {
                 last_seen_us_.store(esp_timer_get_time());
             }
@@ -146,7 +167,10 @@ void PresenceService::Loop() {
         // 无人持续足够久才熄屏。判定用「最后一次看到人的时间」，而不是
         // 轮询次数，这样轮询被延迟时行为仍然一致。
         if (!present_.load() && idle_.load() && !screen_off_.load()) {
-            const int64_t last_seen = last_seen_us_.load();
+            // 从未看到过人时，从第一次有效读数开始计时；雷达一直读不到
+            // （first_read_us 也为 0）时仍然不熄屏，保持降级行为不变。
+            const int64_t seen = last_seen_us_.load();
+            const int64_t last_seen = seen != 0 ? seen : first_read_us;
             if (last_seen != 0) {
                 const int64_t elapsed_us = esp_timer_get_time() - last_seen;
                 const int64_t timeout_us =
@@ -161,10 +185,13 @@ void PresenceService::Loop() {
     }
 }
 
-void PresenceService::ApplyPresence(bool present) {
+void PresenceService::ApplyPresence(bool present, bool arrival) {
     if (present) {
         WakeScreen();
-        SpeakGreeting();
+        // 只有「离开够久后回来」才问候，见 kArrivalGapUs。
+        if (arrival) {
+            SpeakGreeting();
+        }
     }
 }
 
@@ -212,6 +239,10 @@ void PresenceService::SpeakGreeting() {
     auto& app = Application::GetInstance();
     // 只在 idle 且没有正在播放时说话：问候不能打断对话，也不能和通知抢音频。
     if (app.GetDeviceState() != kDeviceStateIdle) {
+        return;
+    }
+    // 上一条还在播就不再问候，且不消耗冷却时间。
+    if (playing_.load()) {
         return;
     }
 
@@ -268,7 +299,49 @@ void PresenceService::SpeakGreeting() {
     // 片段有 10.2 s，所以这里统一给 8 s 的上限，字幕会比语音先消失。
     // 这是有意的取舍：宁可字幕早退，也不要一条横幅长期盖住整个 UI。
     Board::GetInstance().GetDisplay()->ShowNotification(line.text, 8000);
-    app.PlaySound(kClipTable[index]);
+    PlayClipAsync(kClipTable[index], index);
+}
+
+namespace {
+// 后台播放任务的参数。堆上分配，由任务自己释放。
+struct PlayArgs {
+    std::string_view clip;
+    int index;
+    std::atomic<bool>* playing;
+};
+}  // namespace
+
+void PresenceService::PlayClipAsync(std::string_view clip, int index) {
+    auto* args = new PlayArgs{clip, index, &playing_};
+    // 一次只放一条：上一条还没放完就不再起新的，避免多个任务同时往解码队列推包，
+    // 把两段语音交错成一段。
+    if (playing_.exchange(true)) {
+        delete args;
+        ESP_LOGW(TAG, "Previous greeting is still playing; skipping clip %d", index);
+        return;
+    }
+    // 为什么不直接在主任务里 PlaySound：AudioService::PlaySound 往解码队列推包时
+    // 是 wait=true，而队列只有 20 个包（60 ms 一帧，约 1.2 s）。实测在主任务里调用
+    // 会被卡住 3～9 s（接近整段语音时长），期间状态机、按键、UI 调度和协议消息
+    // 都得不到处理，违反「不阻塞主事件循环」。NotifyPlayer 也是在工作线程里往
+    // 同一个队列推包，这个模式已有先例。
+    if (xTaskCreate(PlayTaskEntry, "presence_play", 4096, args, 2, nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to create greeting playback task");
+        playing_.store(false);
+        delete args;
+    }
+}
+
+void PresenceService::PlayTaskEntry(void* arg) {
+    auto* args = static_cast<PlayArgs*>(arg);
+    const int64_t start_us = esp_timer_get_time();
+    Application::GetInstance().PlaySound(args->clip);
+    ESP_LOGI(TAG, "Greeting clip %d pushed in %lld ms (stack_free=%u B)", args->index,
+             static_cast<long long>((esp_timer_get_time() - start_us) / 1000),
+             static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+    args->playing->store(false);
+    delete args;
+    vTaskDelete(nullptr);
 }
 
 void PresenceService::TriggerGreeting() {
@@ -284,16 +357,30 @@ void PresenceService::TriggerGreeting() {
         greeting_count_.fetch_add(1);
         ESP_LOGI(TAG, "Forced greeting [%s]: %s", PresenceCategoryName(line.category), line.text);
         Board::GetInstance().GetDisplay()->ShowNotification(line.text, 8000);
-        Application::GetInstance().PlaySound(kClipTable[index]);
+        PlayClipAsync(kClipTable[index], index);
     });
 }
 
+namespace {
+// 取某个任务的栈余量（字节）。找不到任务返回 -1。栈余量是历史最小值，只会减小，
+// 所以崩溃前轮询到的最后一个值就是该任务实际用到的最深位置。
+int StackFreeBytes(const char* name) {
+    TaskHandle_t handle = xTaskGetHandle(name);
+    if (handle == nullptr) {
+        return -1;
+    }
+    return static_cast<int>(uxTaskGetStackHighWaterMark(handle));
+}
+}  // namespace
+
 std::string PresenceService::DescribeState() const {
-    char buffer[320];
+    char buffer[768];
     snprintf(buffer, sizeof(buffer),
              "{\"radar\":%s,\"present\":%s,\"screen_off\":%s,\"idle\":%s,"
              "\"last_seen_age_ms\":%lld,\"read_ok\":%u,\"read_fail\":%u,"
-             "\"greetings\":%u,\"screen_off_count\":%u,\"screen_on_count\":%u}",
+             "\"greetings\":%u,\"screen_off_count\":%u,\"screen_on_count\":%u,"
+             "\"stack_free\":{\"lvgl\":%d,\"main\":%d,\"opus\":%d,\"presence\":%d,"
+             "\"weather\":%d}}",
              sensor_ != nullptr ? sensor_->Describe().c_str() : "null",
              present_.load() ? "true" : "false", screen_off_.load() ? "true" : "false",
              idle_.load() ? "true" : "false",
@@ -304,6 +391,8 @@ std::string PresenceService::DescribeState() const {
              static_cast<unsigned>(read_fail_count_.load()),
              static_cast<unsigned>(greeting_count_.load()),
              static_cast<unsigned>(screen_off_count_.load()),
-             static_cast<unsigned>(screen_on_count_.load()));
+             static_cast<unsigned>(screen_on_count_.load()), StackFreeBytes("taskLVGL"),
+             StackFreeBytes("main"), StackFreeBytes("opus_codec"), StackFreeBytes("presence"),
+             StackFreeBytes("rich_weather"));
     return buffer;
 }

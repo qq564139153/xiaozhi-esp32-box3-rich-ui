@@ -1042,11 +1042,10 @@ if ESP_BOX3_RICH_UI
         bool "Presence-driven screen and greetings (needs a radar on the sensor base)"
         default y
         help
-            Drive the backlight and the spoken greeting from the radar on the
-            optional ESP32-S3-BOX-3-SENSOR base. The radar protocol on that base
-            is not publicly documented, so until it is identified the service
-            degrades to the idle timeout and says nothing; the build stays
-            functional either way.
+            Drive the backlight and the spoken greeting from the AT581x radar on
+            the optional ESP32-S3-BOX-3-SENSOR base (presence output on GPIO21,
+            active high). Without the base the service degrades to the idle
+            timeout and says nothing; the build stays functional either way.
 
     config RICH_UI_PRESENCE_SCREEN_OFF_SEC
         int "Seconds without presence before the screen turns off"
@@ -1059,6 +1058,19 @@ if ESP_BOX3_RICH_UI
         default 180
         range 10 86400
         depends on RICH_UI_PRESENCE_ENABLE
+
+    config RICH_UI_LVGL_TASK_STACK
+        int "LVGL task stack size in bytes"
+        default 12288
+        range 7168 32768
+        help
+            Stack of the LVGL render task. The esp_lvgl_port default of 7168
+            bytes is not enough for the rich UI: measured with
+            uxTaskGetStackHighWaterMark the task had only 68 bytes free after
+            boot, and a slightly heavier frame (weather update, notification
+            banner, CJK glyphs) overflows it. The overflow corrupts the task
+            control block next to the stack and the crash only shows up later
+            inside the scheduler (vPortYieldFromInt), far away from the cause.
 
     config RICH_UI_RAIN_SNOW_FX
         bool "Rain/snow particles in ambient mode"

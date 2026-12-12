@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 // 「有人 / 无人」驱动的亮屏、熄屏与问候。
 //
@@ -29,8 +30,9 @@
 //
 // 为什么是独立任务而不是 esp_timer
 // --------------------------------
-// 雷达读的是 I2C，单次可能要几十毫秒，且可能因总线异常而阻塞。放进 esp_timer
-// 回调会占住定时器任务，影响其它定时器（含背光渐变）。因此用独立任务轮询。
+// 雷达存在电平是 GPIO 读取，本身很快；但 /radar 诊断与未来的 I2C 配置都可能
+// 阻塞，放进 esp_timer 回调会占住定时器任务，影响其它定时器（含背光渐变）。
+// 因此仍用独立任务轮询。
 class PresenceService {
 public:
     static PresenceService& GetInstance();
@@ -57,10 +59,15 @@ private:
     static void TaskEntry(void* arg);
 
     // 把判定变成动作：亮屏/熄屏/问候。必须在主任务里执行。
-    void ApplyPresence(bool present);
+    // arrival：是否为「离开够久后重新出现」。只有到来才问候，亮屏不受影响。
+    void ApplyPresence(bool present, bool arrival);
     void WakeScreen();
     void SleepScreen();
     void SpeakGreeting();
+
+    // 在一次性后台任务里播放片段，避免 PlaySound 卡住主任务（见 .cc 里的说明）。
+    void PlayClipAsync(std::string_view clip, int index);
+    static void PlayTaskEntry(void* arg);
 
     PresenceSensor* sensor_ = nullptr;
     TaskHandle_t task_ = nullptr;
@@ -70,6 +77,8 @@ private:
     std::atomic<bool> present_{false};
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> greeting_pending_{false};
+    // 后台播放任务是否仍在推包。
+    std::atomic<bool> playing_{false};
 
     // 最近一次看到人的时间（微秒），用于「无人持续多久」的判定。
     std::atomic<int64_t> last_seen_us_{0};

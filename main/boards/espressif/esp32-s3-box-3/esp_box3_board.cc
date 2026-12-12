@@ -166,11 +166,11 @@ private:
         // 0x38 is the AHT30 temperature/humidity sensor the official BSP binds to
         // the dock bus. 0x28 is not in the BSP's dock list; log it so the address
         // is visible in the boot log rather than guessed at.
-        ESP_LOGI(TAG, "Dock bus: 0x38 expected = AHT30 humiture; 0x28 unidentified");
+        ESP_LOGI(TAG, "Dock bus: 0x38 expected = AHT30 humiture; 0x28 = AT581x radar");
 
 #if CONFIG_ESP_BOX3_RICH_UI
-        // 探测底座雷达。必须放在总线建好之后：驱动只做地址探测，不写任何
-        // 寄存器（协议未确认），失败也不影响开机。
+        // 探测底座雷达（AT581x）。必须放在总线建好之后：驱动用 0x28 应答确认
+        // 底座在位，再读 GPIO21 得到存在电平；不写任何寄存器，失败也不影响开机。
         dock_radar_ = std::make_unique<DockRadarSensor>(dock_i2c_bus_);
         dock_radar_->Initialize();
         PresenceService::GetInstance().Initialize(dock_radar_.get());

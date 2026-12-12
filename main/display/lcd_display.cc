@@ -167,6 +167,11 @@ SpiLcdDisplay::SpiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_h
 #if CONFIG_SOC_CPU_CORES_NUM > 1
     port_cfg.task_affinity = 1;
 #endif
+#if CONFIG_ESP_BOX3_RICH_UI
+    // 富 UI 的渲染比默认界面重（中文字形、天气、通知横幅），默认的 7168 字节
+    // 实测只剩 68 字节余量，一帧稍重就会写穿栈、踩坏相邻的任务控制块。
+    port_cfg.task_stack = CONFIG_RICH_UI_LVGL_TASK_STACK;
+#endif
     lvgl_port_init(&port_cfg);
 
     ESP_LOGI(TAG, "Adding LCD display");
