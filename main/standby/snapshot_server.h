@@ -42,6 +42,8 @@ private:
     static esp_err_t SnapshotHandler(httpd_req_t* request);
     static esp_err_t TouchHandler(httpd_req_t* request);
     static esp_err_t StateHandler(httpd_req_t* request);
+    static esp_err_t AdcHandler(httpd_req_t* request);
+    static esp_err_t NotifyHandler(httpd_req_t* request);
 
     Display* display_ = nullptr;
     httpd_handle_t server_ = nullptr;

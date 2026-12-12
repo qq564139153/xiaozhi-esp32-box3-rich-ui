@@ -366,6 +366,47 @@ public:
 
     virtual Display* GetDisplay() override { return display_; }
 
+    // Diagnostic: sample the ADC1 pins that are not already used by audio or the
+    // display, and report them as millivolts. The SENSOR base has an 18650 slot
+    // but no I2C fuel gauge, so a battery divider (if present) can only be found
+    // by comparing these readings with the battery installed and removed.
+    std::string ProbeAdcPins() override {
+        // ADC1 channels 0..9 map to GPIO1..GPIO10 on ESP32-S3. Pins already used
+        // by audio/display/SD are still sampled: a divider reading on a shared pin
+        // is informative too, and excluding them by guesswork risks missing the
+        // one pin that actually carries the battery. GPIO3 is the touch interrupt
+        // and swings with touch activity, so its reading is noisy by nature.
+        static const int candidates[] = {1, 3, 10, 11, 12, 13, 14};
+        adc_oneshot_unit_handle_t unit = nullptr;
+        adc_oneshot_unit_init_cfg_t init_cfg = {};
+        init_cfg.unit_id = ADC_UNIT_1;
+        init_cfg.ulp_mode = ADC_ULP_MODE_DISABLE;
+        if (adc_oneshot_new_unit(&init_cfg, &unit) != ESP_OK) {
+            return "adc_unavailable";
+        }
+        adc_oneshot_chan_cfg_t chan_cfg = {};
+        chan_cfg.atten = ADC_ATTEN_DB_12;
+        chan_cfg.bitwidth = ADC_BITWIDTH_DEFAULT;
+
+        std::string out;
+        char item[32];
+        for (int gpio : candidates) {
+            const adc_channel_t channel = static_cast<adc_channel_t>(gpio);
+            if (adc_oneshot_config_channel(unit, channel, &chan_cfg) != ESP_OK) {
+                continue;
+            }
+            int raw = 0;
+            if (adc_oneshot_read(unit, channel, &raw) != ESP_OK) {
+                continue;
+            }
+            const int mv = static_cast<int>((static_cast<float>(raw) / 4095.0f) * 3100.0f);
+            snprintf(item, sizeof(item), "%sGPIO%d=%d", out.empty() ? "" : ",", gpio, mv);
+            out += item;
+        }
+        adc_oneshot_del_unit(unit);
+        return out;
+    }
+
     virtual Backlight* GetBacklight() override {
         static PwmBacklight backlight(DISPLAY_BACKLIGHT_PIN, DISPLAY_BACKLIGHT_OUTPUT_INVERT);
         return &backlight;

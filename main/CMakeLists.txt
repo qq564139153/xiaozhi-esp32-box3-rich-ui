@@ -74,6 +74,7 @@ list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/boards/common)
 if(CONFIG_ESP_BOX3_RICH_UI)
     list(APPEND SOURCES
         "display/rich_ui/avatar.cc"
+        "display/rich_ui/device_controls.cc"
         "display/rich_ui/quick_panel.cc"
         "display/rich_ui/rich_ui_display.cc"
         "display/rich_ui/rich_ui_font_12.c"

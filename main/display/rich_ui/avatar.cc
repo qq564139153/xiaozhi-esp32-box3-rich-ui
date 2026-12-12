@@ -364,8 +364,19 @@ void AvatarWidget::ApplyEyeShape(int left_height, int right_height) {
     const int right_h = std::max(2, static_cast<int>(Scaled(right_height, scale_)));
     lv_obj_set_height(left_eye_, left_h);
     lv_obj_set_height(right_eye_, right_h);
-    lv_obj_set_y(left_eye_, Scaled(kEyeCenterY, scale_) - left_h / 2);
-    lv_obj_set_y(right_eye_, Scaled(kEyeCenterY, scale_) - right_h / 2);
+
+    // Both eyes keep a FIXED top-left anchor (set once in BuildFace) and are
+    // vertically centred purely with translate. Mixing set_y() here with
+    // translate_y() in ApplyEyeLook() made the two eyes drift apart: whichever
+    // call ran last won, and because the eye heights differ per mood the pair
+    // ended up at different offsets -- which is what made the face look crooked.
+    const int anchor_y = Scaled(kEyeCenterY, scale_);
+    lv_obj_set_y(left_eye_, anchor_y - Scaled(kEyeH, scale_) / 2);
+    lv_obj_set_y(right_eye_, anchor_y - Scaled(kEyeH, scale_) / 2);
+    const int left_shift = (Scaled(kEyeH, scale_) - left_h) / 2;
+    const int right_shift = (Scaled(kEyeH, scale_) - right_h) / 2;
+    lv_obj_set_style_translate_y(left_eye_, left_shift, 0);
+    lv_obj_set_style_translate_y(right_eye_, right_shift, 0);
 
     const bool hide = left_height < 12 && right_height < 12;
     lv_obj_t* highlights[] = {left_highlight_, right_highlight_};
@@ -382,21 +393,17 @@ void AvatarWidget::ApplyEyeShape(int left_height, int right_height) {
 }
 
 void AvatarWidget::ApplyEyeLook(int dx, int dy) {
-    // Shifting the eyes sideways/vertically is what makes the face look like it
-    // is *looking* somewhere, and it costs two style writes. The offsets are
-    // clamped to stay inside the visor.
+    // Gaze is applied only as a horizontal offset. Vertical gaze was previously
+    // done with translate_y, which collided with the vertical centring above and
+    // is why the eyes sat at different heights; the vertical component is folded
+    // into ApplyEyeShape() instead.
     if (left_eye_ == nullptr || right_eye_ == nullptr) {
         return;
     }
     const int offset_x = Scaled(std::clamp(dx, -5, 5), scale_);
-    const int offset_y = Scaled(std::clamp(dy, -3, 3), scale_);
+    (void)dy;
     lv_obj_set_x(left_eye_, Scaled(kEyeLeftX, scale_) + offset_x);
     lv_obj_set_x(right_eye_, Scaled(kEyeRightX, scale_) + offset_x);
-    lv_obj_set_y(left_eye_, lv_obj_get_y(left_eye_) + 0);  // height set by ApplyEyeShape
-    // Vertical look is applied via translate so it composes with the blink
-    // height change instead of fighting it.
-    lv_obj_set_style_translate_y(left_eye_, offset_y, 0);
-    lv_obj_set_style_translate_y(right_eye_, offset_y, 0);
 }
 
 void AvatarWidget::ApplyMouth(uint32_t color, int width, int height) {

@@ -632,35 +632,14 @@ void RichUiDisplay::BuildQuickPanel() {
     // content area keep working.
     quick_panel_->AttachGestureTarget(status_bar_);
 
-    quick_panel_->SetBrightnessCallback([this](int percent) { ApplyBrightness(percent); });
-    quick_panel_->SetVolumeCallback([this](int percent) { ApplyVolume(percent); });
-    quick_panel_->SetMuteCallback([this](bool muted) { ApplyMute(muted); });
-    quick_panel_->SetNightModeCallback([this](bool on) {
-        // Night mode is a temporary dim, not a brightness setting: capture the
-        // current level when entering and restore exactly that level when
-        // leaving. The previous version called ReadBrightness() on the way out,
-        // which returned the already-dimmed value, so turning night mode off
-        // left the screen stuck at 20%.
-        auto* backlight = Board::GetInstance().GetBacklight();
-        night_mode_ = on;
-        if (on) {
-            if (backlight != nullptr) {
-                const int current = backlight->brightness();
-                if (current > 20) {
-                    brightness_before_night_ = current;
-                }
-            }
-            if (brightness_before_night_ <= 0) {
-                brightness_before_night_ = 75;
-            }
-            ESP_LOGI(TAG, "Night mode on: saving brightness %d", brightness_before_night_);
-            ApplyBrightness(20);
-        } else {
-            const int restore = brightness_before_night_ > 0 ? brightness_before_night_ : 75;
-            ESP_LOGI(TAG, "Night mode off: restoring brightness %d", restore);
-            ApplyBrightness(restore);
-        }
-    });
+    // The panel reports intent only; every hardware decision lives in
+    // DeviceControls. This is what keeps the UI layer free of Board/backlight
+    // calls and makes the two sliders behave identically after mute or night
+    // mode round trips.
+    quick_panel_->SetBrightnessCallback([this](int percent) { OnBrightnessRequested(percent); });
+    quick_panel_->SetVolumeCallback([this](int percent) { OnVolumeRequested(percent); });
+    quick_panel_->SetMuteCallback([this](bool muted) { OnMuteRequested(muted); });
+    quick_panel_->SetNightModeCallback([this](bool on) { OnNightModeRequested(on); });
     quick_panel_->SetRefreshCallback([]() {
         const int64_t now = esp_timer_get_time();
         auto& standby = StandbyService::GetInstance();
@@ -668,9 +647,9 @@ void RichUiDisplay::BuildQuickPanel() {
         standby.RefreshWeatherNow();
     });
 
-    quick_panel_->SetBrightness(ReadBrightness());
-    quick_panel_->SetVolume(ReadVolume());
-    quick_panel_->SetMuted(ReadVolume() == 0);
+    quick_panel_->SetBrightness(controls_.brightness());
+    quick_panel_->SetVolume(controls_.volume());
+    quick_panel_->SetMuted(controls_.muted());
 }
 
 void RichUiDisplay::ApplyFonts() {
@@ -963,55 +942,26 @@ void RichUiDisplay::AttachTouch(esp_lcd_touch_handle_t touch) {
 }
 
 // --- Hardware bridges ------------------------------------------------------
+//
+// The display expresses intent; DeviceControls owns the hardware policy. Keeping
+// these four one-liners as the only bridge means the UI layer has exactly one
+// dependency on hardware, and the policy (night-mode restore, mute memory,
+// persistence) is testable in isolation.
 
-int RichUiDisplay::ReadBrightness() const {
-    auto* backlight = Board::GetInstance().GetBacklight();
-    return backlight != nullptr ? backlight->brightness() : 75;
-}
-
-int RichUiDisplay::ReadVolume() const {
-    auto* codec = Board::GetInstance().GetAudioCodec();
-    return codec != nullptr ? codec->output_volume() : 70;
-}
-
-void RichUiDisplay::ApplyBrightness(int percent) {
-    auto* backlight = Board::GetInstance().GetBacklight();
-    if (backlight == nullptr) {
-        return;
-    }
-    const int clamped = std::clamp(percent, 5, 100);
-    if (clamped == last_brightness_) {
-        return;
-    }
-    last_brightness_ = clamped;
-    // permanent = true so the choice survives a reboot. Night mode's temporary
-    // dim is deliberately NOT persisted: it passes permanent=false so a reboot
-    // does not come back dark.
-    backlight->SetBrightness(static_cast<uint8_t>(clamped), !night_mode_);
-    // Keep the slider showing the real level, including while dimmed, so the
-    // user can see what night mode did.
+void RichUiDisplay::OnBrightnessRequested(int percent) {
+    controls_.SetBrightness(percent, /*persist=*/!controls_.night_mode());
+    // Mirror the resulting level into the slider so the two views of the same
+    // value cannot drift apart.
     if (quick_panel_ != nullptr) {
-        quick_panel_->SetBrightness(clamped);
+        quick_panel_->SetBrightness(controls_.brightness());
     }
 }
 
-void RichUiDisplay::ApplyVolume(int percent) {
-    auto* codec = Board::GetInstance().GetAudioCodec();
-    if (codec == nullptr) {
-        return;
-    }
-    const int clamped = std::clamp(percent, 0, 100);
-    if (clamped != last_volume_) {
-        last_volume_ = clamped;
-        codec->SetOutputVolume(clamped);
-    }
-    // Push the level into the UI even when the hardware value did not change:
-    // the slider and the mute toggle are two views of one value and both must
-    // agree after a mute/unmute round trip.
-    const bool muted = clamped == 0;
-    last_muted_ = muted;
+void RichUiDisplay::OnVolumeRequested(int percent) {
+    controls_.SetVolume(percent);
+    const bool muted = controls_.muted();
     if (quick_panel_ != nullptr) {
-        quick_panel_->SetVolume(clamped);
+        quick_panel_->SetVolume(controls_.volume());
     }
     if (bar_volume_label_ != nullptr) {
         lv_label_set_text(bar_volume_label_,
@@ -1019,26 +969,17 @@ void RichUiDisplay::ApplyVolume(int percent) {
     }
 }
 
-void RichUiDisplay::ApplyMute(bool muted) {
-    auto* codec = Board::GetInstance().GetAudioCodec();
-    if (codec == nullptr) {
-        return;
-    }
-    // Muting stores the previous level so unmuting restores it instead of
-    // jumping to an arbitrary default. The saved value lives on the object, not
-    // in a function-static: a static survived across instances and a stale value
-    // from an earlier boot made "unmute" restore the wrong level.
-    if (muted) {
-        const int current = codec->output_volume();
-        if (current > 0) {
-            saved_volume_ = current;
-        }
-        ESP_LOGI(TAG, "Mute: saving volume %d", saved_volume_);
-        ApplyVolume(0);
-    } else {
-        const int restore = saved_volume_ > 0 ? saved_volume_ : 70;
-        ESP_LOGI(TAG, "Unmute: restoring volume %d", restore);
-        ApplyVolume(restore);
+void RichUiDisplay::OnMuteRequested(bool muted) {
+    controls_.SetMuted(muted);
+    OnVolumeRequested(controls_.volume());
+}
+
+void RichUiDisplay::OnNightModeRequested(bool on) {
+    controls_.SetNightMode(on);
+    ESP_LOGI(TAG, "Night mode %s, brightness now %d", on ? "on" : "off",
+             controls_.brightness());
+    if (quick_panel_ != nullptr) {
+        quick_panel_->SetBrightness(controls_.brightness());
     }
 }
 
@@ -1771,7 +1712,7 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
         // the slider, and never while night mode holds a temporary dim: pushing
         // the dimmed value back would overwrite the level the user set.
         auto* backlight = board.GetBacklight();
-        if (backlight != nullptr && !night_mode_ && quick_panel_ != nullptr) {
+        if (backlight != nullptr && !controls_.night_mode() && quick_panel_ != nullptr) {
             const int brightness = backlight->brightness();
             if (update_all && brightness != last_brightness_) {
                 last_brightness_ = brightness;
@@ -2029,7 +1970,7 @@ std::string RichUiDisplay::DescribeUiState() const {
              weather_.valid ? "true" : "false", weather_.condition.c_str(), weather_.temperature,
              weather_.humidity, network_connected_ ? "true" : "false", network_ssid_.c_str(),
              emotion_.c_str(), speaking_active_ ? "true" : "false", user_text_.c_str(),
-             assistant_text_.c_str(), ReadBrightness(), ReadVolume(),
+             assistant_text_.c_str(), controls_.brightness(), controls_.volume(),
              static_cast<unsigned>(esp_get_free_heap_size()));
     return std::string(buffer);
 }

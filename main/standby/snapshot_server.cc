@@ -1,9 +1,18 @@
 #include "snapshot_server.h"
 
+#include "application.h"
+#include "assets/lang_config.h"
+#include "board.h"
+
 #include <cJSON.h>
 #include <esp_log.h>
 #include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -47,6 +56,8 @@ bool SnapshotServer::Start(Display* display) {
         {.uri = "/snapshot.jpg", .method = HTTP_GET, .handler = SnapshotHandler, .user_ctx = this},
         {.uri = "/touch", .method = HTTP_POST, .handler = TouchHandler, .user_ctx = this},
         {.uri = "/state", .method = HTTP_GET, .handler = StateHandler, .user_ctx = this},
+        {.uri = "/adc", .method = HTTP_GET, .handler = AdcHandler, .user_ctx = this},
+        {.uri = "/notify", .method = HTTP_GET, .handler = NotifyHandler, .user_ctx = this},
     };
     for (const auto& handler : handlers) {
         if (httpd_register_uri_handler(server_, &handler) != ESP_OK) {
@@ -91,6 +102,59 @@ esp_err_t SnapshotServer::StateHandler(httpd_req_t* request) {
     httpd_resp_set_type(request, "application/json");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     return httpd_resp_send(request, state.c_str(), state.size());
+}
+
+esp_err_t SnapshotServer::AdcHandler(httpd_req_t* request) {
+    // Reports raw ADC millivolts from candidate battery-divider pins. Used to
+    // identify the divider by comparing readings with the battery in and out.
+    const std::string probe = Board::GetInstance().ProbeAdcPins();
+    char response[192];
+    snprintf(response, sizeof(response), "{\"adc\":\"%s\"}",
+             probe.empty() ? "unsupported" : probe.c_str());
+    httpd_resp_set_type(request, "application/json");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(request, response);
+}
+
+esp_err_t SnapshotServer::NotifyHandler(httpd_req_t* request) {
+    // Plays an audible prompt so the device can call a person back to the bench.
+    //
+    // Why: some checks need a human -- swapping a battery, confirming a cable,
+    // looking at the screen. When the operator has stepped away, a serial log is
+    // useless. This endpoint turns "I need you" into sound.
+    //
+    //   /notify            -> one chime (gentle attention)
+    //   /notify?repeat=3   -> three chimes (urgent)
+    //   /notify?repeat=0   -> silent, just returns ok (used to test the endpoint)
+    //
+    // The chime is the device's own popup sound, so no extra asset is needed and
+    // it works whether or not the assets partition is present.
+    char query[64] = {0};
+    int repeat = 1;
+    if (httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK) {
+        char value[16] = {0};
+        if (httpd_query_key_value(query, "repeat", value, sizeof(value)) == ESP_OK) {
+            repeat = atoi(value);
+        }
+    }
+    repeat = std::clamp(repeat, 0, 10);
+
+    if (repeat > 0) {
+        // Schedule on the application task: PlaySound touches the audio service,
+        // which must not be driven from the HTTP server task.
+        Application::GetInstance().Schedule([repeat]() {
+            auto& app = Application::GetInstance();
+            for (int i = 0; i < repeat; ++i) {
+                app.PlaySound(Lang::Sounds::OGG_POPUP);
+                vTaskDelay(pdMS_TO_TICKS(700));
+            }
+        });
+    }
+
+    char response[96];
+    snprintf(response, sizeof(response), "{\"ok\":true,\"chimes\":%d}", repeat);
+    httpd_resp_set_type(request, "application/json");
+    return httpd_resp_sendstr(request, response);
 }
 
 esp_err_t SnapshotServer::TouchHandler(httpd_req_t* request) {

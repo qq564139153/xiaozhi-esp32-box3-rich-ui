@@ -84,6 +84,10 @@ public:
     virtual void SetNetworkEventCallback(NetworkEventCallback callback) { (void)callback; }
     virtual const char* GetNetworkStateIcon() = 0;
     virtual bool GetBatteryLevel(int &level, bool& charging, bool& discharging);
+    // Raw ADC readings from pins that may carry a battery divider, formatted as
+    // "GPIO<n>=<mV>" separated by commas. Diagnostic only: used to identify the
+    // divider empirically by comparing readings with and without a battery.
+    virtual std::string ProbeAdcPins() { return std::string(); }
     virtual std::string GetSystemInfoJson();
     static const char* ResetReasonName(esp_reset_reason_t reason);
     virtual void SetPowerSaveLevel(PowerSaveLevel level) = 0;

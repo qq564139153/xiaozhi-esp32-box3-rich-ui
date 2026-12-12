@@ -1,6 +1,7 @@
 #pragma once
 
 #include "avatar.h"
+#include "device_controls.h"
 #include "lcd_display.h"
 #include "quick_panel.h"
 #include "ui_types.h"
@@ -97,12 +98,13 @@ private:
     lv_obj_t* CreateLabel(lv_obj_t* parent, uint32_t color);
     void SetSceneTitle(const char* title, const char* detail, const char* hint);
 
-    // --- hardware bridges used by the quick panel -------------------------
-    void ApplyBrightness(int percent);
-    void ApplyVolume(int percent);
-    void ApplyMute(bool muted);
-    int ReadBrightness() const;
-    int ReadVolume() const;
+    // --- hardware bridges ------------------------------------------------
+    // All hardware access goes through this facade; the display itself never
+    // touches Board/backlight/codec. See device_controls.h for why.
+    void OnBrightnessRequested(int percent);
+    void OnVolumeRequested(int percent);
+    void OnMuteRequested(bool muted);
+    void OnNightModeRequested(bool on);
 
     static void GeneralClickEvent(lv_event_t* event);
     static void WeatherCardClickEvent(lv_event_t* event);
@@ -203,10 +205,7 @@ private:
     bool network_connected_ = false;
     bool speaking_active_ = false;
     bool subtitle_hidden_ = false;
-    bool night_mode_ = false;
-    // Brightness to restore when night mode is switched off. Captured at the
-    // moment night mode engaged, so toggling never loses the user's setting.
-    int brightness_before_night_ = 0;
+    DeviceControls controls_;
     int upgrade_percent_ = -1;
     size_t upgrade_speed_ = 0;
     int animation_phase_ = 0;
@@ -223,8 +222,6 @@ private:
     // LVGL work on every 1 s status tick.
     int last_brightness_ = -1;
     int last_volume_ = -1;
-    // Level to restore when unmuting, captured at the moment mute was engaged.
-    int saved_volume_ = 0;
     int last_battery_level_ = -1;
     bool last_charging_ = false;
     bool last_muted_ = false;
