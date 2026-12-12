@@ -103,9 +103,25 @@ int32_t AvatarWidget::Scaled(int value, float scale) {
     return static_cast<int32_t>(value * scale);
 }
 
+void AvatarWidget::HeadBounds(int& x, int& y, int& w, int& h) const {
+    // Derived from the constants, in screen coordinates. Reading the live object
+    // position would return 0 before the first layout pass, and the head is
+    // mid-bob most of the time -- a halo that followed the breathing would jitter.
+    x = origin_x_ + Scaled(kHeadX, scale_);
+    y = origin_y_ + Scaled(kHeadY, scale_);
+    w = Scaled(kHeadW, scale_);
+    h = Scaled(kHeadH, scale_);
+}
+
+int AvatarWidget::HeadCornerRadius() const {
+    return Scaled(avatar_cfg::HeadRadius(), scale_);
+}
+
 void AvatarWidget::Create(lv_obj_t* parent, int x, int y, float scale) {
     Destroy();
     scale_ = scale;
+    origin_x_ = x;
+    origin_y_ = y;
     mood_ = "neutral";
     speaking_ = listening_ = thinking_ = false;
     blinking_ = false;

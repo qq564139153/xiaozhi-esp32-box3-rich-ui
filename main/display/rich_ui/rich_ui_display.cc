@@ -249,15 +249,38 @@ void RichUiDisplay::BuildAvatar(lv_obj_t* parent) {
 }
 
 void RichUiDisplay::BuildConversationEffects() {
-    // The pulse ring frames the head only. Sizing it to the whole avatar made it
-    // look like a box drawn around the character rather than a listening halo.
+    // The pulse ring frames the head, and it is derived from the avatar's real
+    // geometry rather than from hard-coded numbers. The previous fixed box
+    // (8,20 116x100) did not share a centre with the scaled head, so the halo sat
+    // visibly off to one side -- it looked crooked against the face.
     pulse_ring_ = CreateLayer(main_view_);
-    lv_obj_set_pos(pulse_ring_, 8, 20);
-    lv_obj_set_size(pulse_ring_, 116, 100);
+    int head_x = 8;
+    int head_y = 20;
+    int head_w = 116;
+    int head_h = 100;
+    int head_radius = 40;
+    if (avatar_ != nullptr) {
+        avatar_->HeadBounds(head_x, head_y, head_w, head_h);
+        head_radius = avatar_->HeadCornerRadius();
+        // Expand symmetrically about the head's centre. Adding the pad only to
+        // the origin shifts the halo's centre by half the pad on each axis, which
+        // is exactly the few pixels of skew that were still visible.
+        const int pad = 5;
+        head_x -= pad;
+        head_y -= pad;
+        head_w += pad * 2;
+        head_h += pad * 2;
+        // Grow the radius by the same pad so the halo keeps the head's
+        // silhouette. Using head_h / 2 here produced a stadium shape around a
+        // rounded-rectangle head, which read as two mismatched shapes.
+        head_radius += pad;
+    }
+    lv_obj_set_pos(pulse_ring_, head_x, head_y);
+    lv_obj_set_size(pulse_ring_, head_w, head_h);
     lv_obj_set_style_bg_opa(pulse_ring_, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(pulse_ring_, 2, 0);
     lv_obj_set_style_border_color(pulse_ring_, Color(kIndigo), 0);
-    lv_obj_set_style_radius(pulse_ring_, 40, 0);
+    lv_obj_set_style_radius(pulse_ring_, head_radius, 0);
     lv_obj_add_flag(pulse_ring_, LV_OBJ_FLAG_HIDDEN);
 
     for (int i = 0; i < static_cast<int>(wave_bars_.size()); ++i) {
@@ -1824,17 +1847,33 @@ std::string RichUiDisplay::DescribeUiState() const {
     const bool quick_open = quick_panel_ != nullptr && quick_panel_->IsOpen();
     const int quick_y = quick_panel_ != nullptr ? quick_panel_->CurrentY() : 0;
     const int quick_h = quick_panel_ != nullptr ? quick_panel_->PanelHeight() : 0;
-    char buffer[640];
+    // Report the avatar head and the listening halo so concentricity can be
+    // asserted instead of eyeballed from a screenshot.
+    int head_x = 0, head_y = 0, head_w = 0, head_h = 0;
+    if (avatar_ != nullptr) {
+        avatar_->HeadBounds(head_x, head_y, head_w, head_h);
+    }
+    const int ring_x = pulse_ring_ != nullptr ? lv_obj_get_x(pulse_ring_) : 0;
+    const int ring_y = pulse_ring_ != nullptr ? lv_obj_get_y(pulse_ring_) : 0;
+    const int ring_w = pulse_ring_ != nullptr ? lv_obj_get_width(pulse_ring_) : 0;
+    const int ring_h = pulse_ring_ != nullptr ? lv_obj_get_height(pulse_ring_) : 0;
+    char buffer[768];
     snprintf(buffer, sizeof(buffer),
              "{\"scene\":\"%s\",\"quick_panel_open\":%s,\"quick_panel_y\":%d,"
              "\"quick_panel_h\":%d,\"screen_h\":%d,\"time_valid\":%s,"
+             "\"avatar_head\":[%d,%d,%d,%d],\"pulse_ring\":[%d,%d,%d,%d],"
+             "\"pulse_ring_radius\":%d,"
              "\"weather_valid\":%s,\"weather\":\"%s %.0fC %d%%\","
              "\"network_connected\":%s,\"ssid\":\"%s\","
              "\"emotion\":\"%s\",\"speaking\":%s,"
              "\"user_text\":\"%s\",\"assistant_text\":\"%s\","
              "\"brightness\":%d,\"volume\":%d,\"free_heap\":%u}",
              scene, quick_open ? "true" : "false", quick_y, quick_h, height_,
-             time_.valid ? "true" : "false",
+             time_.valid ? "true" : "false", head_x, head_y, head_w, head_h, ring_x, ring_y,
+             ring_w, ring_h,
+             pulse_ring_ != nullptr
+                 ? static_cast<int>(lv_obj_get_style_radius(pulse_ring_, LV_PART_MAIN))
+                 : 0,
              weather_.valid ? "true" : "false", weather_.condition.c_str(), weather_.temperature,
              weather_.humidity, network_connected_ ? "true" : "false", network_ssid_.c_str(),
              emotion_.c_str(), speaking_active_ ? "true" : "false", user_text_.c_str(),

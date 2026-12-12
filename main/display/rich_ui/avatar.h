@@ -44,6 +44,20 @@ public:
 
     lv_obj_t* root() const { return root_; }
 
+    // Bounds of the head in screen coordinates, valid immediately after Create().
+    // The display uses this to centre the listening halo on the face instead of
+    // guessing offsets: hard-coded ring coordinates did not match the scaled head
+    // and the halo looked crooked.
+    //
+    // The origin is the value passed to Create(), not lv_obj_get_x(root_):
+    // LVGL applies alignment during the next layout pass, so reading the object
+    // position here would return 0 and shift the halo by the avatar's offset.
+    void HeadBounds(int& x, int& y, int& w, int& h) const;
+    // Corner radius of the head, so an overlay can match its silhouette instead
+    // of imposing a different shape (a stadium-shaped halo around a rounded
+    // rectangle head looked like two unrelated shapes stacked together).
+    int HeadCornerRadius() const;
+
 private:
     void BuildLimbs();
     void BuildBody();
@@ -104,6 +118,8 @@ private:
     bool blinking_ = false;
     bool mouth_open_ = false;
     float scale_ = 1.0f;
+    int origin_x_ = 0;
+    int origin_y_ = 0;
 
     // Animation state, advanced by Tick() (10 ticks per second).
     uint32_t tick_count_ = 0;
