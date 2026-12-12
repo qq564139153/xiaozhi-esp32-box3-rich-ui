@@ -142,10 +142,16 @@ esp_err_t SnapshotServer::NotifyHandler(httpd_req_t* request) {
     if (repeat > 0) {
         // Schedule on the application task: PlaySound touches the audio service,
         // which must not be driven from the HTTP server task.
+        //
+        // OGG_EXCLAMATION is used instead of the gentle popup chime: the popup
+        // was audible in logs but too quiet to call someone back from another
+        // room. The exclamation tone is much more distinct.
+        ESP_LOGI(TAG, "Notify: scheduling %d chime(s)", repeat);
         Application::GetInstance().Schedule([repeat]() {
             auto& app = Application::GetInstance();
             for (int i = 0; i < repeat; ++i) {
-                app.PlaySound(Lang::Sounds::OGG_POPUP);
+                ESP_LOGI(TAG, "Notify: playing chime %d/%d", i + 1, repeat);
+                app.PlaySound(Lang::Sounds::OGG_EXCLAMATION);
                 vTaskDelay(pdMS_TO_TICKS(700));
             }
         });
