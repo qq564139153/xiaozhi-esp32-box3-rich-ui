@@ -106,11 +106,15 @@ private:
     lv_obj_t* left_brow_ = nullptr;
     lv_obj_t* right_brow_ = nullptr;
     lv_obj_t* mouth_ = nullptr;
-    // Curved mouth used for smiles: a row of dots placed on a downward parabola.
-    // lv_arc was tried first and dropped -- its indicator sweeps from the arc's
-    // centre, so the stroke landed over the eyes regardless of box size.
-    static constexpr int kSmileDots = 7;
-    std::array<lv_obj_t*, kSmileDots> smile_dots_{};
+    // One continuous smile line shared by all three pages (chat / listening /
+    // weather): a lv_line along a parabola, with round caps. lv_arc and a row of
+    // dots were both tried and dropped; the line is the only version that reads
+    // as an elegant, single stroke at this resolution.
+    lv_obj_t* smile_line_ = nullptr;
+    static constexpr int kSmilePoints = 13;
+    // lv_line_set_points keeps only the ADDRESS of the array, so it must live as
+    // long as the widget.
+    std::array<lv_point_precise_t, kSmilePoints> smile_points_{};
     lv_obj_t* left_blush_ = nullptr;
     lv_obj_t* right_blush_ = nullptr;
 

@@ -291,18 +291,20 @@ void AvatarWidget::BuildFace() {
     lv_obj_set_pos(mouth_, Scaled((kVisorW - 36) / 2, scale_), Scaled(kMouthY, scale_));
     SetPanel(mouth_, avatar_cfg::kPrimary, Scaled(4, scale_));
 
-    // Curved smile, built from five small dots along a downward arc.
-    //
-    // lv_arc was tried first and abandoned: its indicator sweeps from the arc's
-    // own centre, so the stroke landed over the eyes and outside the visor no
-    // matter how the box was sized. Dots are fully predictable -- each one is
-    // placed on an explicit parabola -- and at this resolution a dotted curve
-    // reads as a smooth smile.
-    for (int i = 0; i < kSmileDots; ++i) {
-        smile_dots_[i] = CreateObject(face);
-        SetPanel(smile_dots_[i], avatar_cfg::kPrimary, LV_RADIUS_CIRCLE);
-        lv_obj_add_flag(smile_dots_[i], LV_OBJ_FLAG_HIDDEN);
-    }
+    // A single continuous smile line: one lv_line following a parabola, with
+    // round caps. lv_arc was rejected (its indicator sweeps from the arc centre)
+    // and so was a row of dots (read as "..." on the device, not a smile).
+    // lv_line_set_points keeps the array address, so smile_points_ is a member
+    // that lives as long as the widget.
+    smile_line_ = lv_line_create(face);
+    lv_obj_remove_style_all(smile_line_);
+    lv_obj_remove_flag(smile_line_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(smile_line_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_line_width(smile_line_, Scaled(3, scale_), 0);
+    lv_obj_set_style_line_rounded(smile_line_, true, 0);
+    lv_obj_set_style_line_color(smile_line_, lv_color_hex(avatar_cfg::kPrimary), 0);
+    lv_line_set_points_mutable(smile_line_, smile_points_.data(), smile_points_.size());
+    lv_obj_add_flag(smile_line_, LV_OBJ_FLAG_HIDDEN);
 
     if (avatar_cfg::kBlush) {
         left_blush_ = CreateObject(head_);
@@ -349,6 +351,7 @@ void AvatarWidget::Destroy() {
     head_ = visor_ = nullptr;
     left_eye_ = right_eye_ = left_highlight_ = right_highlight_ = nullptr;
     left_brow_ = right_brow_ = mouth_ = nullptr;
+    smile_line_ = nullptr;
     left_blush_ = right_blush_ = nullptr;
     tuft_stem_ = tuft_ball_ = nullptr;
 }
@@ -414,64 +417,53 @@ void AvatarWidget::ApplyMouth(uint32_t color, int width, int height) {
 }
 
 void AvatarWidget::SetSmileCurve(bool enabled, uint32_t color, int width, int curve) {
-    if (mouth_ == nullptr) {
+    if (smile_line_ == nullptr) {
         return;
     }
     if (!enabled) {
-        for (lv_obj_t* dot : smile_dots_) {
-            if (dot != nullptr) {
-                lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
-            }
+        lv_obj_add_flag(smile_line_, LV_OBJ_FLAG_HIDDEN);
+        if (mouth_ != nullptr) {
+            lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
         }
-        lv_obj_remove_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+    if (mouth_ != nullptr) {
+        lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_style_line_color(smile_line_, lv_color_hex(color), 0);
 
-    // Place the dots on a downward arc centred under the visor. In screen
-    // coordinates +y goes DOWN, so a smile has its centre LOWER (larger y) than
-    // its ends. An earlier version subtracted depth at the centre, which lifted
-    // it into a frown -- that is the "crying" mouth the user reported.
-    //
-    // Derive the depth from the arc sweep angle, and keep the span centred on
-    // the visor. Seven dots at a tight pitch read as a continuous curve at this
-    // resolution, without the stroke-location problems of lv_arc.
+    // One continuous parabola: +y is DOWN, so the centre must be LOWER (larger
+    // y) than the ends. A single rounded lv_line reads as an elegant stroke at
+    // every scale, and because the same method is called by all three pages
+    // (standby / conversation / ambient) the smile is identical everywhere.
     const int span = std::max(18, width);
     const int depth = std::clamp(curve / 6, 3, 9);  // pixels the centre dips
-    const int dot_size = std::max(3, static_cast<int>(Scaled(5, scale_)));
     const int centre_x = kVisorW / 2;
-    // Ends of the smile sit at kMouthY; the centre dips `depth` px below them.
     const int end_y = kMouthY;
 
-    for (int i = 0; i < kSmileDots; ++i) {
-        lv_obj_t* dot = smile_dots_[i];
-        if (dot == nullptr) {
-            continue;
-        }
-        // t in [-1, 1] across the span; add depth where (1 - t^2) is largest.
-        const float t =
-            (kSmileDots == 1) ? 0.0f : (2.0f * i / static_cast<float>(kSmileDots - 1)) - 1.0f;
+    for (size_t i = 0; i < smile_points_.size(); ++i) {
+        const float t = (smile_points_.size() == 1)
+                            ? 0.0f
+                            : (2.0f * i / static_cast<float>(smile_points_.size() - 1)) - 1.0f;
         const int x = centre_x + static_cast<int>(t * span / 2);
         const int y = end_y + static_cast<int>(depth * (1.0f - t * t));
-        lv_obj_set_size(dot, dot_size, dot_size);
-        lv_obj_set_pos(dot, Scaled(x, scale_) - dot_size / 2, Scaled(y, scale_) - dot_size / 2);
-        lv_obj_set_style_bg_color(dot, lv_color_hex(color), 0);
-        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-        lv_obj_remove_flag(dot, LV_OBJ_FLAG_HIDDEN);
+        smile_points_[i].x = Scaled(x, scale_);
+        smile_points_[i].y = Scaled(y, scale_);
     }
+    lv_line_set_points_mutable(smile_line_, smile_points_.data(), smile_points_.size());
+    lv_obj_remove_flag(smile_line_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void AvatarWidget::ApplySmile(bool smile, int height) {
-    // LVGL has no arc-shaped box, so a smile is faked with a wide, short rounded
-    // rectangle whose *bottom* corners are much rounder than its top. Combined
-    // with a 90% opacity core it reads as a soft curve at 40x11, which is all the
-    // resolution allows.
+    // Smile moods are drawn by SetSmileCurve() as one continuous lv_line. This
+    // function only styles the rectangular bar used by non-smile moods
+    // (sad / angry / surprised / thinking), and keeps the two mutually
+    // exclusive so a page can never show both a bar and a curve at once.
     if (mouth_ == nullptr) {
         return;
     }
     if (smile) {
-        lv_obj_set_style_radius(mouth_, Scaled(8, scale_), 0);
-        lv_obj_set_style_bg_opa(mouth_, LV_OPA_90, 0);
+        lv_obj_add_flag(mouth_, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_set_style_radius(mouth_, Scaled(std::max(2, height / 2), scale_), 0);
         lv_obj_set_style_bg_opa(mouth_, LV_OPA_COVER, 0);
@@ -650,9 +642,14 @@ void AvatarWidget::ApplyMood() {
         mouth_w = 22;
         mouth_h = 6;
     } else if (listening_) {
-        mouth_w = 30;
-        mouth_h = 10;
+        // Listening keeps the SAME curve as idle/happy -- only the colour and
+        // width change -- so the mouth never flips to a different shape between
+        // pages or scenes.
+        mouth_w = 36;
+        mouth_h = 11;
         mouth_color = avatar_cfg::kAccent;
+        use_curve = true;
+        curve_half = 40;
     } else if (!speaking_) {
         // Idle: a gentle curved smile rather than a flat bar.
         mouth_w = 40;
@@ -802,11 +799,11 @@ void AvatarWidget::Tick() {
     if (speaking_) {
         if (tick % 2 == 0) {
             mouth_open_ = !mouth_open_;
-            // Talking uses the plain bar, so the mouth reads as opening and
-            // closing rather than as a smile that changes size.
-            SetSmileCurve(false, avatar_cfg::kPrimary, 36, 0);
-            ApplyMouth(mouth_open_ ? avatar_cfg::kAccent : avatar_cfg::kPrimary, 36,
-                       mouth_open_ ? 18 : 8);
+            // Talking is the SAME continuous curve, just deeper and wider when
+            // "open". No flat bar anywhere, so the character keeps one elegant
+            // mouth shape on every page and in every scene.
+            SetSmileCurve(true, mouth_open_ ? avatar_cfg::kAccent : avatar_cfg::kPrimary,
+                          mouth_open_ ? 44 : 34, mouth_open_ ? 54 : 36);
         }
     }
 

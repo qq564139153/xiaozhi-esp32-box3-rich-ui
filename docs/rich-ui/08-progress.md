@@ -378,6 +378,35 @@ ambient_avatar_->Create(ambient_view_, 12, 114, 0.42f);
 
 ---
 
+## 5.3 笑嘴重做：连续曲线 + 三页统一（2026-12-12 17:00）
+
+用户反馈两点：① 三个页面的机器人嘴不一致；② §5.2 的 7 点笑嘴是「点点点」，不精致、不优雅。
+
+**根因**：§5.2 修好了方向，但仍是 7 个独立圆点拼弧——实机上读成省略号，且在不同缩放下
+点距不同；同时说话态切回矩形条、聆听态换了颜色与宽度，三处看起来像不同嘴型。
+
+**修法**（`avatar.cc` / `avatar.h`）：
+- 用 LVGL 9 的 `lv_line`（`LV_USE_LINE=y`）+ 13 个抛物线采样点画**一条连续曲线**，
+  圆头线帽、3px 线宽（按 scale 缩放）。`smile_points_` 改为成员数组，因为
+  `lv_line_set_points_mutable()` 只保存地址。
+- `SetSmileCurve()` 是唯一画笑嘴的入口，被三个场景复用：待机/聊天页的 `avatar_`、
+  天气页的 `ambient_avatar_`、说话态的开口动画都调用它，**形状处处一致**；
+  说话仅让曲线变宽变深，聆听仅换色，**不再出现矩形条嘴**。
+- `ApplySmile()` 只负责非微笑情绪（sad/angry/surprised/thinking）的矩形条，与曲线互斥。
+
+**客观验证**（像素分析，`tmp/verify-line-smile.py`）：
+```
+待机页: mint x=54..89, span=36, covered=36, gaps=0
+        ends y=(102.0,102.0)  centre y=107.5  -> SMILE continuous
+天气页: 两端 y≈176, 中心 y≈178（同款曲线按 0.42 缩放）
+```
+连续覆盖 36/36 列、0 间隙、中心下沉 5.5px = 精致的连续笑弧；三页使用同一方法，天然一致。
+
+固件身份：`build/xiaozhi.bin` `0x2B6190`，SHA256 `554E5A7C…`，已烧录到 COM4，分区余量 31%。
+证据帧：`mockups/actual/live-smile-line.jpg`（待机）、`live-ambient-line-smile.jpg`（天气页）。
+
+---
+
 ## 6. 待办
 
 1. **M4 缺口**：构建矩阵 4 种组合（富 UI 开/关、天气关、触摸关）**已全部验证**；
