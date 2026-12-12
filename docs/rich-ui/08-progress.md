@@ -438,8 +438,8 @@ y=111: x=66..77  width=12  n=4    ← 圆底收窄
 
 固件身份：`build/xiaozhi.bin` `0x2B5FE0`，分区余量 31%（SHA256 `02005C26…`）。
 设计依据：用户提供的官方形象参考图 `mockups/reference/avatar-expression-reference.png`。
-证据帧：`mockups/actual/live-bowl-smile.jpg`、`live-ambient-bowl-smile.jpg`、
-`live-listening-bowl.jpg`（聆听态同形状）、`user-ambient-bowl-smile.jpg`（用户实拍环境页）。
+证据帧：`mockups/actual/live-bowl-smile.jpg`（待机）、`live-listening-bowl.jpg`（聆听态同形状）、
+`user-ambient-bowl-smile.jpg`（用户实拍环境页）。
 未验证：说话开合动画的实机连拍（安静环境无法自然触发 TTS 回复）；机制与已验证的两态相同。
 
 ### 5.4.1 三次迭代的教训（不要重复）
