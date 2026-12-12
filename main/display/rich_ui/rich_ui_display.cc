@@ -238,8 +238,8 @@ void RichUiDisplay::BuildStatusBar() {
     // The bar's children must not consume pointer input. Labels are clickable by
     // default in LVGL, so without this the press landed on whichever label was
     // under the finger and the swipe-to-open gesture never reached the bar.
-    lv_obj_t* bar_children[] = {network_label_,    bar_left_label_, bar_clock_label_,
-                                bar_volume_label_, battery_label_,  bar_drag_hint_,
+    lv_obj_t* bar_children[] = {network_label_,      bar_left_label_, bar_clock_label_,
+                                bar_volume_label_,   battery_label_,  bar_drag_hint_,
                                 bar_presence_label_, status_label_};
     for (lv_obj_t* child : bar_children) {
         if (child != nullptr) {
@@ -821,34 +821,48 @@ void RichUiDisplay::ApplyScene() {
             break;
     }
 
-    if (main_view_ != nullptr) {
-        lv_obj_add_flag(main_view_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (ambient_view_ != nullptr) {
-        lv_obj_add_flag(ambient_view_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (system_view_ != nullptr) {
-        lv_obj_add_flag(system_view_, LV_OBJ_FLAG_HIDDEN);
-    }
-    if (active_view != nullptr) {
-        lv_obj_remove_flag(active_view, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_opa(active_view, LV_OPA_COVER, 0);
-        lv_obj_move_foreground(active_view);
-        FadeInScene(active_view);
-    }
+    // 只有「真正换了一整个视图」（系统页 / 对话页 / 待机时钟页之间）才需要
+    // 隐藏旧视图并做淡入。
+    //
+    // 对话过程中 listening -> thinking -> speaking -> listening 全部落在同一个
+    // main_view_ 里，视图本身不变，只有标题和头像表情变。此前每次状态切换都
+    // 无条件执行「整个视图 opa 置 0 再 180 ms 淡入」，而且正好和 stt/tts 文本
+    // 出现同时发生，于是每刷新一轮对话文字就整屏黑一下再淡回来；单缓冲分条
+    // 渲染下带透明度的整视图还会被离屏合成，帧率更低，观感就是「整屏闪一下」。
+    // 同一视图内切换时不再碰透明度、层级和隐藏标志，也就不会触发整屏重绘。
+    const bool view_changed = active_view != shown_view_;
+    shown_view_ = active_view;
 
-    // The status bar and overlay must stay above whichever scene is active.
-    // Raising the scene above the quick panel is exactly the bug that made the
-    // panel invisible while it still reported open: a scene change (for example
-    // a voice interaction starting) moved the scene to the front and buried it.
-    if (status_bar_ != nullptr) {
-        lv_obj_move_foreground(status_bar_);
-    }
-    if (toast_ != nullptr) {
-        lv_obj_move_foreground(toast_);
-    }
-    if (low_battery_popup_ != nullptr) {
-        lv_obj_move_foreground(low_battery_popup_);
+    if (view_changed) {
+        if (main_view_ != nullptr) {
+            lv_obj_add_flag(main_view_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (ambient_view_ != nullptr) {
+            lv_obj_add_flag(ambient_view_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (system_view_ != nullptr) {
+            lv_obj_add_flag(system_view_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (active_view != nullptr) {
+            lv_obj_remove_flag(active_view, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_opa(active_view, LV_OPA_COVER, 0);
+            lv_obj_move_foreground(active_view);
+            FadeInScene(active_view);
+        }
+
+        // The status bar and overlay must stay above whichever scene is active.
+        // Raising the scene above the quick panel is exactly the bug that made the
+        // panel invisible while it still reported open: a scene change (for example
+        // a voice interaction starting) moved the scene to the front and buried it.
+        if (status_bar_ != nullptr) {
+            lv_obj_move_foreground(status_bar_);
+        }
+        if (toast_ != nullptr) {
+            lv_obj_move_foreground(toast_);
+        }
+        if (low_battery_popup_ != nullptr) {
+            lv_obj_move_foreground(low_battery_popup_);
+        }
     }
     if (quick_panel_ != nullptr) {
         // A conversation starting is the user's real intent, so the control
@@ -1270,29 +1284,37 @@ void RichUiDisplay::UpdateBubbleVisibility() {
     const bool conversation =
         !subtitle_hidden_ && (scene_ == UiScene::kListening || scene_ == UiScene::kThinking ||
                               scene_ == UiScene::kSpeaking);
+    // LVGL 的 add/remove_flag(HIDDEN) 不判断状态是否真的变化，一律失效重绘，
+    // 所以只在显隐状态确实改变时才调用。
     if (user_bubble_ != nullptr) {
         const bool show = conversation && !user_text_.empty();
-        if (show) {
-            lv_obj_remove_flag(user_bubble_, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(user_bubble_, LV_OBJ_FLAG_HIDDEN);
+        if (show == lv_obj_has_flag(user_bubble_, LV_OBJ_FLAG_HIDDEN)) {
+            if (show) {
+                lv_obj_remove_flag(user_bubble_, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(user_bubble_, LV_OBJ_FLAG_HIDDEN);
+            }
         }
     }
     if (assistant_bubble_ != nullptr) {
         const bool show = conversation && !assistant_text_.empty();
-        if (show) {
-            lv_obj_remove_flag(assistant_bubble_, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(assistant_bubble_, LV_OBJ_FLAG_HIDDEN);
+        if (show == lv_obj_has_flag(assistant_bubble_, LV_OBJ_FLAG_HIDDEN)) {
+            if (show) {
+                lv_obj_remove_flag(assistant_bubble_, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_add_flag(assistant_bubble_, LV_OBJ_FLAG_HIDDEN);
+            }
         }
     }
 }
 
 void RichUiDisplay::UpdateSubtitleLabels() {
-    if (user_text_label_ != nullptr) {
+    // 文本没变就不重设：lv_label_set_text 会重新排版并让标签区域失效重绘。
+    if (user_text_label_ != nullptr && user_text_ != lv_label_get_text(user_text_label_)) {
         lv_label_set_text(user_text_label_, user_text_.c_str());
     }
-    if (assistant_text_label_ != nullptr) {
+    if (assistant_text_label_ != nullptr &&
+        assistant_text_ != lv_label_get_text(assistant_text_label_)) {
         lv_label_set_text(assistant_text_label_, assistant_text_.c_str());
     }
 }
@@ -1643,6 +1665,8 @@ void RichUiDisplay::RemoveChatMessage(const char* role, const char* content) {
         }
     }
     UpdateSubtitleLabels();
+    // 文本被移除后气泡也要跟着收起，否则会留下一个空气泡。
+    UpdateBubbleVisibility();
 }
 
 void RichUiDisplay::ClearChatMessages() {
@@ -1999,9 +2023,8 @@ std::string RichUiDisplay::DescribeUiState() const {
              weather_.humidity, network_connected_ ? "true" : "false", network_ssid_.c_str(),
              emotion_.c_str(), speaking_active_ ? "true" : "false",
              presence_icon_visible ? "true" : "false", radar_badge_visible ? "true" : "false",
-             user_text_.c_str(),
-             assistant_text_.c_str(), controls_.brightness(), controls_.volume(),
-             battery_icon_ != nullptr ? "true" : "false", last_battery_level_,
+             user_text_.c_str(), assistant_text_.c_str(), controls_.brightness(),
+             controls_.volume(), battery_icon_ != nullptr ? "true" : "false", last_battery_level_,
              last_charging_ ? "true" : "false",
              battery_label_ != nullptr && lv_obj_has_flag(battery_label_, LV_OBJ_FLAG_HIDDEN)
                  ? "true"

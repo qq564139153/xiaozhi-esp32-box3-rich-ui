@@ -121,6 +121,8 @@ private:
 
     lv_obj_t* root_ = nullptr;
     lv_obj_t* main_view_ = nullptr;
+    // 当前正在显示的视图；ApplyScene() 用它判断是否真的换了视图，避免同一视图内重复淡入。
+    lv_obj_t* shown_view_ = nullptr;
     lv_obj_t* ambient_view_ = nullptr;
     lv_obj_t* system_view_ = nullptr;
     lv_obj_t* status_bar_ = nullptr;

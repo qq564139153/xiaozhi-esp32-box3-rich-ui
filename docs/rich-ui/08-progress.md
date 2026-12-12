@@ -640,6 +640,35 @@ y=111: x=66..77  width=12  n=4    ← 圆底收窄
 换用带电量计的底座并覆盖 `GetBatteryLevel()` 后，同一路径会自动在两处同时显示电量，
 UI 代码无需改动。
 
+## 5.7 对话刷新仍整屏闪一下（2026-12-12 21:30，已修，COM4 实机验证）
+
+现象：P4 修过之后，每次语音对话文字刷新时仍会整屏闪一下，体感像低帧率。
+
+根因（P4 的第二层）：P4 只把 `SetChatMessage()` 从 `ApplyScene()` 里拿掉了，但
+`stt` 到达时的 `SetScene(kThinking)`、`tts start` 的 `kSpeaking`、`tts stop` 回
+`kListening` 仍各走一次 `ApplyScene()`。后者**无条件**把当前视图 `opa` 置 0 再淡入
+180 ms，而 listening / thinking / speaking 其实都在同一个 `main_view_` 里，
+视图根本没换。这三次淡入恰好与用户字幕、回答字幕出现同时发生，所以每刷新一轮对话
+文字就整屏黑一下再淡回。单缓冲分条渲染下，带透明度的整视图还要离屏合成，帧率更低。
+
+修法（`rich_ui_display.cc` / `.h`）：
+- 新增成员 `shown_view_`，`ApplyScene()` 只在**真的换了视图**（系统页 / 对话页 /
+  待机时钟页之间）时才隐藏旧视图、置顶、淡入；同一视图内切换只更新标题与头像表情。
+- `UpdateBubbleVisibility()` 只在显隐状态真的变化时才调用 `add/remove_flag`
+  （LVGL 对 HIDDEN 标志不判重，一律失效重绘）。
+- `UpdateSubtitleLabels()` 文本没变就不重设 `lv_label_set_text`。
+- `RemoveChatMessage()` 之后补一次 `UpdateBubbleVisibility()`，避免留下空气泡。
+
+验证（实机，COM4，固件 SHA256 `541801EC…`，分区余量 24%）：
+`scripts/sample-frames.ps1 -Tap` 注入点击后连采 16 帧，真实经历了
+listening → speaking → listening → thinking，帧大小 10.9–16.9 KB 平稳，
+**没有**降到 ~4 KB 的锯齿（旧行为的闪烁判据，见 `11-debug-toolchain.md` §6.1）。
+证据：`tmp/captures/flicker-fix/`。
+
+未验证：肉眼观感。`/snapshot.jpg` 走 LVGL 快照，反映的是控件树的透明度状态，
+看不到面板实际的扫描/撕裂；若用户仍觉得有细微闪动，下一步怀疑
+单缓冲（`width*20` 行）+ 无 VSYNC 的分条刷新，需要示波器或高速摄像确认。
+
 ---
 
 ## 6. 待办

@@ -309,8 +309,12 @@ tmp/
 | **关夜灯后亮度回不到原值** | 关闭时调用 `ReadBrightness()`，读到的是已压暗的值 | `/state`：100 → 20 → 仍是 20 |
 | 天气关闭组合编译失败 | `RICH_UI_WEATHER_CITY` 依赖 `RICH_UI_WEATHER_ENABLE`，关掉后宏消失 | 构建矩阵一跑就暴露；`error: 'CONFIG_RICH_UI_WEATHER_CITY' was not declared` |
 | 改了 Kconfig 但行为没变 | 只改了 `sdkconfig`，没重新生成 `sdkconfig.h` | `build/config/sdkconfig.h` 里搜不到新宏 |
+| **P4 修过后对话仍整屏闪** | `ApplyScene()` 在同一视图内切换（listening/thinking/speaking）也无条件淡入 | 注入点击走完一轮对话，`sample-frames.ps1` 看帧大小是否出现 4 KB 骤降 |
 
 ### 6.1 一条可复用的判据：用帧大小发现闪烁
+
+> 现成脚本：`pwsh -File scripts/sample-frames.ps1 -Ip <ip> -Tap -Count 16`，
+> 会注入一次点击并同时打印 `scene` 与每帧字节数（帧存 `tmp/captures/<tag>/`）。
 
 「屏幕一闪一闪」这种主观描述很难复现，但有一个客观指标：**连续抓帧的文件大小**。
 正常待机帧约 11–13 KB；一旦某帧整屏被淡入成黑色，JPEG 会骤降到 3–4 KB。
