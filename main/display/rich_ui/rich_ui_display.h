@@ -222,6 +222,10 @@ private:
     // Volume icon x-offset; changes when there is no battery to show, so the icon
     // does not leave an empty slot on the right of the bar.
     int last_volume_offset_ = -50;
+    // True once the quick panel has been told "this board has no battery", so
+    // the redundant LVGL writes are not repeated on every 1 s tick. Reset when a
+    // valid reading arrives again.
+    bool panel_battery_cleared_ = false;
     std::string last_ssid_;
 };
 

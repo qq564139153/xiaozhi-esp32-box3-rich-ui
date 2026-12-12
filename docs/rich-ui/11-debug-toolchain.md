@@ -21,6 +21,7 @@
 | 手势注入 | [`scripts/inject-gesture.ps1`](../../scripts/inject-gesture.ps1) | 需要设备侧 `/touch` 端点，本仓库已实现 |
 | 截图 | [`scripts/capture-snapshot.ps1`](../../scripts/capture-snapshot.ps1) | 只依赖 `/snapshot.jpg` |
 | 布局量测 | [`scripts/verify-weather-card.py`](../../scripts/verify-weather-card.py) | 「看起来没居中」时先量再改，见下 |
+| 图标墨迹盒 | [`scripts/verify-weather-icon.py`](../../scripts/verify-weather-icon.py) | 矢量图元对齐前算清真实墨迹范围 |
 | 字体生成 | [`scripts/gen-rich-ui-fonts.ps1`](../../scripts/gen-rich-ui-fonts.ps1) | 本项目专用（字形从源码自动收集） |
 
 ### 「不居中 / 偏移」：先量，再改
@@ -29,21 +30,51 @@
 先按描边色找出卡片边框上下行，再统计卡内每行墨迹距上/下边的像素数。
 
 ```powershell
-python scripts/verify-weather-card.py tmp/captures/ambient-fix-03.jpg
+python scripts/verify-weather-card.py tmp/captures/card-head-ambient-182450-1.jpg
 ```
 
 ```text
 card border rows: top=34 bottom=217 h=184
   ink abs  51.. 79  top margin  17  bottom margin 138
   ...
-top margin=17px  bottom margin=19px  imbalance=2px
+top margin=17px  bottom margin=17px  imbalance=0px
 BALANCED
-gaps between bands: [9, 8, 19, 8, 9]
+gaps between bands: [11, 8, 19, 8, 9]
 ```
 
 判据：`|上余量 − 下余量| ≤ 3 px` 即为居中；`gaps` 用来确认分组间隔是否生效。
 同一脚本也能对**修复前**的旧帧跑，直接给出「差 29 px」这种可引用的数字
 （`tmp/captures/burst-6.jpg` → `imbalance=29px NOT BALANCED`）。
+
+> **量错对象会得到自信的假结论**：脚本按描边色在 `x=197..306` 找卡片，
+> 量到的可能是任何落在该列带的东西。实测踩过一次——下拉面板开着时，
+> 它量到的是面板里的控件（高 80 px），于是报出 `NOT BALANCED`，
+> 看起来像布局回归，其实是场景不对。
+> 因此脚本会校验卡高是否为 184 px，不符就**报错退出、不给判定**。
+> 抓帧前先确认 `/state` 的 `scene=ambient` 且 `quick_panel_open=false`。
+
+### 矢量图元：算清墨迹盒再对齐
+
+用 `lv_obj` 拼出来的图标，画在方形画布上但墨迹只占一段。**不要手算**——
+用脚本按源码里的整数算式直接得出每个部件的并集：
+
+```powershell
+python scripts/verify-weather-icon.py 56
+```
+
+```text
+  kSunny           ink x   7.. 29 y   5.. 27   trimmed  22 x  22
+  kCloudy          ink x   8.. 41 y  21.. 41   trimmed  33 x  20
+  ...
+  kPartlyCloudy    ink x   7.. 41 y   5.. 41   trimmed  34 x  36
+tallest trimmed height = 36
+```
+
+本项目的天气卡图标槽位就靠这个数定高：手算时以为最高的是雨（30），
+实算才发现是**多云 36**（太阳 + 云叠放），槽位取小了会被父容器裁掉。
+
+> 注意：`scripts/verify-weather-icon.py` 里的算式是 `weather_icon.cc` 的**镜像**，
+> 改了 `DrawXxx()` 的坐标必须同步改脚本，否则它会给出过期答案。
 
 ## 当你需要人配合时：用喇叭叫人
 

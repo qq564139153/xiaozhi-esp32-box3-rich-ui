@@ -1,6 +1,6 @@
 # 08 项目进度台账
 
-最后更新：2026-12-12 18:20（Asia/Shanghai）— 电池槽显隐与 `/state` 断言字段（§5.6）
+最后更新：2026-12-12 18:25（Asia/Shanghai）— 下拉面板电池图标常显缺陷已修（§5.6）
 
 > 历史审计基线：2026-12-12 13:40（Asia/Shanghai）
 
@@ -463,7 +463,7 @@ y=111: x=66..77  width=12  n=4    ← 圆底收窄
 
 用户反馈：天气页右侧信息整体偏下，湿度贴着卡底，云朵离卡顶又很高。
 
-**实测根因**（`tmp/verify-weather-card.py tmp/captures/burst-6.jpg`）：
+**实测根因**（`scripts/verify-weather-card.py tmp/captures/burst-6.jpg`）：
 
 ```text
 卡边框 top=34 bottom=217 h=184
@@ -484,22 +484,39 @@ y=111: x=66..77  width=12  n=4    ← 圆底收窄
 **修法**：
 
 - `rich_ui_display.cc` `BuildAmbientView()`：天气卡改成
-  `LV_FLEX_FLOW_COLUMN` + `LV_FLEX_ALIGN_CENTER`，`pad_all=10`、`pad_row=4`，
+  `LV_FLEX_FLOW_COLUMN` + `LV_FLEX_ALIGN_CENTER`，`pad_all=8`、`pad_row=4`，
   温度块与三行数字之间插 6 px 间隔层；**卡内不再有任何写死的 y**。
 - `weather_icon.cc` 新增 `TrimToInk()`（`SetKind()` 末尾调用）：把 root 收缩到
   部件并集，并把部件移回原点。注意读的是 `lv_obj_get_style_x/width` 而不是
   `lv_obj_get_x/width`——LVGL 9 里后者要等下一次布局才有效，构建期读到 0，
   会把所有部件挤到原点。
-- 图标外面包一个固定 32 px 高的槽位（`ambient_weather_icon_slot_`），
-  不同天气墨迹高度不同（太阳 22 / 阴 19 / 雨 30），固定槽位让温度不会上下跳。
+- 图标外面包一个固定 36 px 高的槽位（`ambient_weather_icon_slot_`），
+  固定槽位让温度不会随天气上下跳。
 
-**客观验证**（同一脚本，`tmp/captures/ambient-fix-03.jpg`）：
+> 槽位高度踩过一次坑：最初按手算取 32 px，后来用
+> `scripts/verify-weather-icon.py 56` 实算发现**多云是 36 px**（太阳 + 云叠放，
+> 最高的不是雨），32 px 会被父容器裁掉（LVGL 默认裁剪子对象）。
+> 现值 36 = 最高墨迹高度。各天气实测高度：晴 22 / 阴 20 / 雪 24 /
+> 雨 29 / 雾 31 / 雷 34 / **多云 36** / 未知 18。
+
+**客观验证**（`scripts/verify-weather-card.py`，3 帧全部一致）：
 
 ```text
-首行墨迹距卡顶 17 px   末行墨迹距卡底 19 px   上下余量差 2 px  -> BALANCED
-各横排中心 251.0–252.0（卡中心 251.5），横向也居中
-行间距 [9, 8, 19, 8, 9]：6 px 间隔层生效，两组信息分开
+首行墨迹距卡顶 17 px   末行墨迹距卡底 17 px   上下余量差 0 px  -> BALANCED
+行间距 [11, 8, 19, 8, 9]：6 px 间隔层生效，两组信息分开
 ```
+
+（中间版本 `pad_all=10` + 32 px 槽位时为 17/19、余量差 2 px，同样 BALANCED；
+最终值把余量差降到 0。）
+
+验证帧：`tmp/captures/card-head-ambient-*.jpg`（SHA256 `DB5EBED8…` 固件）与
+`tmp/captures/card-recheck2-*.jpg`（其后的设备固件，同样 17/17、差 0 px）。
+**两版固件都量过**，因为期间有并行工作烧录了电池槽修复，卡片布局未受影响。
+
+> 量测踩坑：抓帧时**下拉面板是打开的**，脚本在 `x=197..306` 量到的是面板控件
+> （高 80 px），报出 `NOT BALANCED`，看上去像布局回归。实际是场景不对。
+> 现已给脚本加卡高校验（不符即报错退出），并在文档里写明抓帧前先查
+> `/state` 的 `scene` 与 `quick_panel_open`。
 
 交互回归（`/touch` 注入 + `/state` 断言）：
 
@@ -508,39 +525,54 @@ y=111: x=66..77  width=12  n=4    ← 圆底收窄
 | 点天气卡图标区 `(252,60)` | `scene` 仍为 `ambient`（点击穿透到卡片，只刷新天气） | ✅ |
 | 点卡外 `(40,215)` | `scene: ambient → standby` | ✅ |
 
-固件身份：`build/xiaozhi.bin` `0x2B6120`，SHA256 `AE4DBE7E…`，已烧录 COM4，分区余量 31%。
+固件身份：`build/xiaozhi.bin` `0x2B62C0`，SHA256 `DB5EBED8…`（本次构建），已烧录 COM4，分区余量 31%。
 证据帧：`mockups/actual/live-ambient-card-sagged.jpg`（旧）/
 `live-ambient-card-centred.jpg`（现在）。
 
 ---
 
-## 5.6 状态栏电池槽在无电池板上的行为（2026-12-12 18:20）
+## 5.6 下拉面板电池图标常显、状态栏不显示（2026-12-12 18:25，已修）
 
 **用户反馈**：「只有顶部下拉页面有电池图标，其他页面顶部没有电池图标」。
 
-**事实核对**（不是缺陷，也不是「某个页面漏画」）：
+**这是真缺陷，不是设计取舍。** 两处对同一个事实给出了相反的画面。
 
-| 位置 | 无电池时是否显示 |
-| --- | --- |
-| 状态栏 `battery_label_`（所有场景共用同一个 `status_bar_`） | **不显示** |
-| 快捷面板 `QuickPanel::battery_label_` | **不显示**（`UpdateBatteryLabel()` 隐藏槽位） |
+### 根因
 
-在 BOX-3 基础板上 `Board::GetBatteryLevel()` 走 `main/boards/common/board.cc:45`
-的默认实现直接返回 `false`，两个槽位因此**都不会点亮**；下拉面板里那格是设计稿里的
-Wi-Fi + 电量一行，`/state` 可断言。上一版文档 §2.1 表格写「右：音量、电池」容易
-被读成「电池常显」，已在此纠正：**只有 `GetBatteryLevel()` 返回 `true` 才显示**。
+`Board::GetBatteryLevel()` 在 BOX-3 上走 `main/boards/common/board.cc:45` 的默认实现，
+直接返回 `false`（无电量计、电池电压未引到可读 ADC，见 `13-hardware-and-base.md` §2.2）。
 
-下拉面板里出现过电池图标的一种解释是**改板后残留的旧帧**（烧录/抓图时序），
-它不来自当前代码路径；本轮给 `battery_label_` 加了默认隐藏 + 数据到达即显示，
-并让 `/state` 直接报告槽位状态，便于这类「前后矛盾」反馈立刻被证伪：
+| 位置 | 旧行为 | 原因 |
+| --- | --- | --- |
+| 状态栏 `battery_label_` | 空白 | `UpdateStatusBar()` 的 `else if (battery_icon_ != nullptr)` 永远不成立，标签保持创建时的空串 |
+| 面板 `QuickPanel::battery_label_` | **显示告警电池图标** | `BuildHeader()` 创建时就写上 `BATTERY_ANDROID_FRAME_ALERT`；面板只在收到 `SetBatteryState(false, …)` 时才隐藏，而这句话被上面同一个 `else if` 挡住了，**永远发不出去** |
+
+所以面板那一格从未被隐藏，停在占位字形上——正是 `UpdateBatteryLabel()` 注释里
+明确说「不要画」的那个看起来像坏掉的图标。
+
+### 修法
+
+- `quick_panel.cc` `BuildHeader()`：电池标签创建后立即 `LV_OBJ_FLAG_HIDDEN`，
+  只在 `SetBatteryState(true, …)` 到达时显示。
+- `rich_ui_display.cc` `UpdateStatusBar()`：无电池分支改为**无条件**把
+  「无数据」推给面板，用新成员 `panel_battery_cleared_` 去重（避免每秒重复 LVGL 写入）；
+  有数据时复位该标志。原来的 `battery_icon_ != nullptr` 守卫只保留在状态栏自己的清槽动作上。
+- `rich_ui_display.cc` `BuildStatusBar()`：状态栏电池槽同样默认隐藏，
+  数据到达时才移除隐藏标志——状态栏此前靠「空串」表示无电池，
+  与面板的「隐藏标志」两套机制并存，正是这次不一致的来源。
+
+### `/state` 新增断言字段
 
 ```json
-"battery":{"valid":false,"level":-1,"charging":false,"slot_hidden":true}
+"battery":{"valid":false,"level":-1,"charging":false,
+           "slot_hidden":true,"panel_slot_visible":false}
 ```
 
-`valid` 为 false、`level` 为 -1、`slot_hidden` 为 true 即表示「本板无电池，
-状态栏电池槽保持隐藏」；换用带电量计的底座并覆盖 `GetBatteryLevel()` 后，
-同一路径会自动显示电量，UI 代码无需改动。
+`slot_hidden` / `panel_slot_visible` 取自 LVGL 对象的真实隐藏标志，
+这两格以后再出现「一个有一个没有」可以直接断言，而不是靠截图争论。
+
+换用带电量计的底座并覆盖 `GetBatteryLevel()` 后，同一路径会自动在两处同时显示电量，
+UI 代码无需改动。
 
 ---
 

@@ -72,6 +72,10 @@ public:
     void SetMuted(bool muted);
     void SetWifiState(bool connected, const std::string& ssid);
     void SetBatteryState(bool valid, int level, bool charging);
+    // True while the header's battery slot is actually visible. Reported by
+    // /state so "the panel shows a battery but the bar does not" can be
+    // asserted instead of argued from a screenshot.
+    bool BatterySlotVisible() const;
     void SetClockText(const char* text);
 
     void SetBrightnessCallback(IntCallback callback) { on_brightness_ = std::move(callback); }

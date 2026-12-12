@@ -1630,6 +1630,7 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
                 lv_obj_remove_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
             }
             if (quick_panel_ != nullptr) {
+                panel_battery_cleared_ = false;
                 quick_panel_->SetBatteryState(true, battery_level, charging);
             }
             last_battery_level_ = battery_level;
@@ -1644,11 +1645,21 @@ void RichUiDisplay::UpdateStatusBar(bool update_all) {
                     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
                 }
             }
-        } else if (battery_label_ != nullptr && battery_icon_ != nullptr) {
-            battery_icon_ = nullptr;
-            lv_label_set_text(battery_label_, "");
-            lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
-            if (quick_panel_ != nullptr) {
+        } else {
+            // No battery on this board. Push the "no data" state into the panel
+            // on every tick instead of only when an icon is being cleared:
+            // `battery_icon_` is null from the start on boards that never
+            // report a battery, so the old `battery_icon_ != nullptr` guard
+            // meant the panel was never told and kept its placeholder glyph.
+            // The guard lives here now, on the slot's own visibility flag, so
+            // both places agree regardless of whether data ever arrived.
+            if (battery_label_ != nullptr && battery_icon_ != nullptr) {
+                battery_icon_ = nullptr;
+                lv_label_set_text(battery_label_, "");
+                lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
+            }
+            if (quick_panel_ != nullptr && !panel_battery_cleared_) {
+                panel_battery_cleared_ = true;
                 quick_panel_->SetBatteryState(false, 0, false);
             }
         }
@@ -1867,7 +1878,8 @@ std::string RichUiDisplay::DescribeUiState() const {
              "\"emotion\":\"%s\",\"speaking\":%s,"
              "\"user_text\":\"%s\",\"assistant_text\":\"%s\","
              "\"brightness\":%d,\"volume\":%d,"
-             "\"battery\":{\"valid\":%s,\"level\":%d,\"charging\":%s,\"slot_hidden\":%s},"
+             "\"battery\":{\"valid\":%s,\"level\":%d,\"charging\":%s,\"slot_hidden\":%s,"
+             "\"panel_slot_visible\":%s},"
              "\"free_heap\":%u}",
              scene, quick_open ? "true" : "false", quick_y, quick_h, height_,
              time_.valid ? "true" : "false", head_x, head_y, head_w, head_h, ring_x, ring_y, ring_w,
@@ -1884,6 +1896,7 @@ std::string RichUiDisplay::DescribeUiState() const {
              battery_label_ != nullptr && lv_obj_has_flag(battery_label_, LV_OBJ_FLAG_HIDDEN)
                  ? "true"
                  : "false",
+             quick_panel_ != nullptr && quick_panel_->BatterySlotVisible() ? "true" : "false",
              static_cast<unsigned>(esp_get_free_heap_size()));
     return std::string(buffer);
 }

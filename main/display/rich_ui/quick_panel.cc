@@ -180,6 +180,12 @@ void QuickPanel::BuildHeader(lv_obj_t* parent) {
     StyleText(battery_label_, kTextSecondary, &BUILTIN_ICON_FONT);
     lv_label_set_text(battery_label_, MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_ALERT);
     lv_obj_set_pos(battery_label_, 240, kHeaderY);
+    // Hidden until SetBatteryState(true, ...) actually delivers a reading.
+    // The glyph above is only the placeholder for the "valid" path; leaving it
+    // visible made the panel show a battery-alert icon on boards that report no
+    // battery at all (BOX-3), while the status bar slot stayed empty -- the two
+    // places disagreed about the same fact.
+    lv_obj_add_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
 }
 
 lv_obj_t* QuickPanel::CreateToggle(lv_obj_t* parent, int x, int y, const char* icon,
@@ -450,6 +456,10 @@ void QuickPanel::SetBatteryState(bool valid, int level, bool charging) {
     battery_level_ = level;
     battery_charging_ = charging;
     UpdateBatteryLabel();
+}
+
+bool QuickPanel::BatterySlotVisible() const {
+    return battery_label_ != nullptr && !lv_obj_has_flag(battery_label_, LV_OBJ_FLAG_HIDDEN);
 }
 
 void QuickPanel::UpdateBatteryLabel() {

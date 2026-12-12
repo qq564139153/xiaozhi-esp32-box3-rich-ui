@@ -282,20 +282,31 @@ stateDiagram-v2
 修法两条：
 
 1. **卡内用 flex 纵向居中**（`LV_FLEX_FLOW_COLUMN` + `LV_FLEX_ALIGN_CENTER`，
-   `pad_all=10`、`pad_row=4`），不再写死任何 `y`；温度块与
+   `pad_all=8`、`pad_row=4`），不再写死任何 `y`；温度块与
    最高/最低/湿度三行之间插一个 6 px 间隔层，形成两个视觉组。
 2. **图标盒收缩到墨迹**：`WeatherIconWidget` 的部件按设计稿画在方形画布上，
    56 px 盒子里雨的云只占 `y=21..50`，顶部有 21 px 死区。
    任何「对齐盒子」的布局都会继承这个隐形边距。`TrimToInk()` 在
    `SetKind()` 末尾把 root 收缩到部件并集并把部件移回原点，于是居中对齐
-   指的都是**看得见的形状**。图标再由一个固定 32 px 高的槽位包住，
-   避免不同天气（太阳 22 px / 阴 19 px / 雨 30 px）把温度顶来顶去。
+   指的都是**看得见的形状**。图标再由一个固定 36 px 高的槽位包住，
+   避免不同天气把温度顶来顶去。
+
+槽位高度必须 ≥ 最高的墨迹高度，否则图标会被父容器裁掉
+（LVGL 默认裁剪子对象，`LV_OBJ_FLAG_OVERFLOW_VISIBLE` 未设置）。
+各天气在 56 px 下的墨迹高度**用脚本算，不要手算**
+（`python scripts/verify-weather-icon.py 56`）：
+
+| 天气 | 晴 | 阴 | 雪 | 雨/毛毛雨 | 雾 | 雷阵雨 | 多云 | 未知 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 墨迹高 | 22 | 20 | 24 | 29 | 31 | 34 | **36** | 18 |
+
+最高的是**多云 36 px**（太阳 + 云叠放），槽位因此取 36。
 
 | 旧（下坠） | 现在（居中） |
 | --- | --- |
 | ![旧](mockups/actual/live-ambient-card-sagged.jpg) | ![现在](mockups/actual/live-ambient-card-centred.jpg) |
 
-验证脚本 `tmp/verify-weather-card.py <截图>` 会打印每行墨迹距上下边的像素数，
+验证脚本 `scripts/verify-weather-card.py <截图>` 会打印每行墨迹距上下边的像素数，
 判据是 `|上余量 − 下余量| ≤ 3 px`。
 
 - 进入环境模式有 300 ms 淡入；人物缩小并停止说话动画，只保留呼吸/眨眼。
