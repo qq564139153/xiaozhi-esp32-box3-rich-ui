@@ -7,6 +7,9 @@
 #include "board.h"
 #include "lvgl_display/lvgl_font.h"
 #include "standby/standby_service.h"
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+#include "standby/presence_service.h"
+#endif
 #include "ui_theme.h"
 
 #include <esp_log.h>
@@ -664,6 +667,11 @@ void RichUiDisplay::BuildLowBatteryPopup() {
 
 void RichUiDisplay::BuildQuickPanel() {
     quick_panel_ = std::make_unique<QuickPanel>();
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+    // 「雷达聊天」开关只在编进了雷达功能时才出现；它是 Create 时一并建出来的，
+    // 所以必须在 Create 之前声明。
+    quick_panel_->SetRadarChatSupported(true);
+#endif
     quick_panel_->Create(root_, width_, height_);
 
     // The status bar is the swipe target, exactly like a phone OS: the gesture
@@ -689,6 +697,17 @@ void RichUiDisplay::BuildQuickPanel() {
     quick_panel_->SetBrightness(controls_.brightness());
     quick_panel_->SetVolume(controls_.volume());
     quick_panel_->SetMuted(controls_.muted());
+
+#if CONFIG_RICH_UI_PRESENCE_ENABLE
+    // 开关的初始状态来自 NVS（默认开）；点击后的持久化也由 PresenceService 负责，
+    // 面板只上报意图。写 NVS 可能阻塞，而这个回调跑在 LVGL 任务里，
+    // 所以转到主任务再写，不占用渲染线程。
+    quick_panel_->SetRadarChat(PresenceService::GetInstance().GreetingEnabled());
+    quick_panel_->SetRadarChatCallback([](bool on) {
+        Application::GetInstance().Schedule(
+            [on]() { PresenceService::GetInstance().SetGreetingEnabled(on); });
+    });
+#endif
 }
 
 void RichUiDisplay::ApplyFonts() {

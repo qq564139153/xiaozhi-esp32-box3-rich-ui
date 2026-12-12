@@ -5,6 +5,7 @@
 >
 > 1. 我的设备有雷达，根据雷达做一个交互的系统；
 > 2. 探测到有人就说一些有趣的话（笑话、天气、知识、游玩出行、假期）；
+>    **后续改为**：按当前时间、天气、位置拼句（见 §3「问候」），并加快捷面板开关；
 > 3. 有人就亮屏，没有人一定时间就黑屏。
 
 ## 0. 一句话现状
@@ -17,7 +18,8 @@
 | 雷达读「有人/无人」 | ✅ 读通 | **真机**：`/presence` 的 `level`、`rising_edges` 随动作变化 |
 | 有人亮屏 | ✅ 已实现 | 逻辑已编译；亮屏动作本身需熄屏后才能观察 |
 | 无人超时黑屏 | ✅ 已实现 | **未在真机观察到**（测试时一直有人走动，从未连续 60 s 无动作） |
-| 有人说有趣的话 | ✅ 已实现 | **真机**：强制问候 25 次 + 复位压测 6 轮无崩溃；**音质未听过** |
+| 有人说话（按时间/天气/位置拼句，原「有趣的话」已替换） | ✅ 已实现 | **真机**：8 组伪造时间/天气 + 真实天气共 9 次，串口日志里的整句与预期一致、无崩溃；**音质、字幕不缺字未人工确认** |
+| 快捷面板「雷达聊天」开关（NVS 持久化） | ⚠️ 仅写好代码 | **未编译、未烧录、未验证**；字体已按新字符集重新生成 |
 
 ## 1. 雷达：AT581x，存在信号在 GPIO21
 
@@ -101,15 +103,46 @@ PresenceService                presence_service.* ← 判定策略、去抖、�
 - **必须在压暗之前读当前亮度**并保存；有人时原样恢复。
 - 熄屏用 `SetBrightness(0, /*permanent=*/false)`：重启后不会一直是黑的。
 
-### 问候
+### 问候：按当前时间、天气、位置现拼一句话
 
-- 五类轮流：每次换到下一个分类，分类内随机挑一条，且不连续重复同一条。
-- 冷却 180 s。
-- **字幕走 `ShowNotification` 而不是 `SetChatMessage`**：assistant 气泡只在
-  listening/thinking/speaking 场景显示，而问候发生在 idle 场景。
-- 字幕时长 8 s（`ShowNotification` 钳到 1–8 s）；片段较长时字幕会比语音早消失，
-  这是取舍：宁可字幕早退，也不要一条横幅长期盖住 UI。
+> 旧版是 20 条互不相关的笑话/知识/假期整句，轮流随机播放，与此刻毫无关系
+> （半夜听到「出太阳的时候…」），体验很怪，已整体替换。
 
+一句话由固定语序的片段拼成：
+
+```text
+晚上好，广州现在在下雨，有点凉，出门记得带伞。
+└问候┘ └位置┘└天气────┘└气温──┘└建议──────┘
+```
+
+| 输入 | 来源 | 缺失时 |
+| --- | --- | --- |
+| 当前时间（时段、星期） | 系统时钟，`year >= 2025` 才算 SNTP 已同步 | 问候退回「你好呀」，不说时段建议 |
+| 当前天气（类型、气温、降水概率） | `StandbyService::GetLatestWeather()`，取天气任务缓存的最近一次结果，超过 3 小时视为过期 | 整段天气（含城市、气温）都不说，**不用估计值糊弄人** |
+| 当前位置 | `CONFIG_RICH_UI_WEATHER_CITY` | 城市名与生成语音时用的不一致就不说城市 |
+
+- **建议的优先级**：深夜 > 降水/雾/雷 > 极端气温 > 降水概率 ≥ 60% > 偏凉 > 周末/时段 > 泛泛祝福。
+  深夜排第一：半夜不该劝人出门带伞，该劝人睡觉。深夜也不报气温（话要短）。
+- **字幕与语音同源**：字幕文字和要播放的片段来自同一个 `PresenceUtterance`，不会错位。
+  超过约 30 个汉字时按「气温 → 城市」顺序丢弃可选片段，两边一起丢。
+- 拼句逻辑是纯函数 `ComposePresenceUtterance(context, random)`（`presence_content.cc`），
+  上下文由 `PresenceService::BuildContext()` 收集，便于脱离设备推演。
+- 冷却 180 s。字幕走 `ShowRadarNotification`（不是 `SetChatMessage`：assistant 气泡只在
+  listening/thinking/speaking 场景显示，而问候发生在 idle 场景）；字幕 8 s，整句语音通常
+  5～8 s，偶尔字幕会比语音早退，这是取舍。
+
+### 「雷达聊天」开关（快捷面板，持久化）
+
+顶部下拉的快捷面板第三个按钮「雷达聊天」（对话气泡图标，开=薄荷色）。
+
+- 只管**问候**（说话 + 字幕）：关掉后**有人仍然亮屏、无人仍然熄屏**。
+- 持久化：NVS 命名空间 `presence`，键 `greet_on`（bool，缺省为开）。这是持久化 API，改名需要迁移。
+- 分层：`QuickPanel` 只上报意图（回调），不碰 NVS 也不认识雷达；`RichUiDisplay` 在 `Create`
+  之前声明「支持该开关」（`CONFIG_RICH_UI_PRESENCE_ENABLE` 关闭时按钮不出现，其余按钮自动顺位），
+  并在建面板时用 `PresenceService::GreetingEnabled()` 回填初始状态。
+- 点击回调跑在 LVGL 任务里，写 NVS 可能阻塞，所以经 `Application::Schedule` 转到主任务再写。
+- 关闭检查放在 `SpeakGreeting` 的**冷却计时之前**，否则关着也在消耗冷却，刚打开就被吞掉。
+- 状态：**仅写好代码，未编译、未烧录、未在真机验证**。
 ### 界面上的雷达标识
 
 - **状态栏小人图标**：雷达判定「有人」时，时钟左侧显示 Material Symbols 的
@@ -125,13 +158,13 @@ PresenceService                presence_service.* ← 判定策略、去抖、�
 
 ## 4. 语音为什么是预生成的，以及片段**必须**是什么格式
 
-需求里「说一些有趣的话」需要出**人声**。
+需求里「说话」需要出**人声**。话是按时间/天气现拼的，整句组合数太多无法预生成，所以只预生成 **38 个片段**（问候 7、城市 1、天气 8、气温 5、建议 17），设备端按顺序依次播放。
 
 | 方案 | 结论 |
 | --- | --- |
 | 运行时 esp-tts 合成 | ❌ **放不下**。中文音色库 `voice_set_xiaole` 实测 3.49 MB，而 app 分区只剩 1.23 MB |
 | 走服务器让 AI 现场生成 | ❌ **协议不支持**。设备→服务器只有 `hello`/`listen`/`abort`/`mcp`，没有「请念这段文本」的消息 |
-| **离线合成后烧进固件** | ✅ 采用。SAPI + PyAV 预生成 20 条，约 262 KB |
+| **离线合成片段后烧进固件，运行时按顺序拼播** | ✅ 采用。SAPI + PyAV 预生成 38 段，约 161 KB（旧整句方案 20 条约 262 KB） |
 
 > 用户偏好「优先走服务器 AI」。设备端没有任何可以让服务器开口的通道，当前无法实现。
 > 若之后要做，需要服务端新增一条消息类型，设备端再加一条处理分支。
@@ -158,9 +191,19 @@ python scripts/ogg-info.py main/assets/presence/*.ogg
 
 ### 文案与语音同源
 
-脚本**解析 `presence_content.cc` 提取文案**（不是另存一份），同时生成
-`main/standby/presence_clips.h`。改文案后必须重跑脚本，否则链接期因符号缺失而失败
-（有意的：宁可编不过，也不要屏幕显示新文案、喇叭念旧文案）。
+脚本**解析 `presence_content.cc` 的 `kFragments[]`**（不是另存一份），同时生成
+`main/standby/presence_clips.h`（`kFragmentClips[]`，下标即 `PresenceFragment` 枚举值）。
+改片段文字后必须重跑脚本，否则链接期因符号缺失而失败（有意的：宁可编不过，也不要屏幕
+显示新文案、喇叭念旧文案）。枚举与表的顺序在生成阶段和编译期（`static_assert`）各查一次。
+
+- **城市名**：`kCity` 片段念的是 `CONFIG_RICH_UI_WEATHER_CITY`，脚本依次从 `sdkconfig`、
+  `sdkconfig.defaults*`、Kconfig 默认值读取（或 `--city`），写进 `kCityText`。设备端发现
+  配置的城市与它不一致就不说城市。**换城市后必须重跑脚本。**
+- **静音裁剪**：SAPI 每段前后留几百毫秒空白，拼起来会卡顿；脚本按幅度阈值裁掉首尾，
+  再留 30 ms 头、130 ms 尾，保证标点处仍有自然停顿。
+- 脚本会先清掉旧的 `presence_*.ogg`：`main/CMakeLists.txt` 用 glob 嵌入整个目录，
+  残留文件会被无声打进固件。
+- 片段之间格式一致（24 kHz/60 ms/SILK），连续 `PlaySound` 不重开解码器。
 
 ```powershell
 # 需要 Windows SAPI 和 PyAV。国内 PyPI 直连可能被重置，用镜像：
@@ -175,7 +218,10 @@ tmp/venv-av/Scripts/python.exe scripts/gen-presence-clips.py --header-only
 | 端点 | 用途 |
 | --- | --- |
 | `GET /presence` | 当前判定与统计：`present`、`screen_off`、`read_ok/fail`、`greetings`、亮灭屏次数、雷达字段、各关键任务的栈余量 `stack_free` |
-| `GET /presence?greet=1` | **强制一次问候**，不受冷却限制。用来单独验证「亮屏+出声+出字幕」 |
+| `GET /presence?greet=1` | **强制一次问候**，不受冷却与开关限制。用来单独验证「亮屏+出声+出字幕」 |
+| `GET /presence?greet=1&hour=23&wx=6&temp=24&pop=70&weekday=6` | 同上，但**伪造**时间/天气来验证各种组合。`hour` 0–23；`weekday` 0=周日；`wx` 1 晴 2 少云 3 阴 4 雾 5 毛毛雨 6 雨 7 雪 8 雷雨，`wx=0` 模拟没有天气；`temp` 摄氏度；`pop` 降水概率 |
+| `GET /presence?chat=0\|1` | 等同于点快捷面板的「雷达聊天」开关（写 NVS）；`/presence` 的 `greeting_enabled` 回显 |
+| `GET /presence?arrive=1` | 模拟「离开够久后重新出现」，走真实路径，**会被开关和冷却拦住**，用来验证开关真的生效 |
 | `GET /radar?reg=0&count=16` | 读 I2C 原始寄存器（仅诊断，存在检测不依赖它；AT581x 不一定支持这种读法，`ok:false` 属正常） |
 
 `stack_free` 是各任务栈余量的**历史最小值**（字节），键：`lvgl`、`main`、`opus`、
@@ -309,5 +355,13 @@ FAILED: generated_assets.bin
 | `scripts/idf-build.ps1` | 全新进程 + PATH 去重后运行 `idf.py`，规避 §7 的坑 |
 | `scripts/reboot-soak.ps1` | 反复复位设备抓串口，统计崩溃比例（本轮量化修复效果的依据） |
 | `scripts/ogg-info.py` | 打印 ogg/opus 的采样率、帧长、编码模式，核对音频规格 |
-| `scripts/gen-presence-clips.py` | 生成问候语音与 `presence_clips.h` |
+| `scripts/gen-presence-clips.py` | 生成问候片段语音与 `presence_clips.h`（含城市名、静音裁剪） |
+| `scripts/gen-rich-ui-fonts.ps1` | 加了新的屏幕文字后必须重跑；**现在只收字符串字面量，不再收注释**（见下） |
 | `tmp/greet-stress.ps1`、`tmp/stack-poll.ps1` | 与本设备 IP 和 `/presence` 字段绑定的一次性取证脚本，留在 `tmp/` |
+
+### 字体：注释里的汉字不该进字库
+
+`gen-rich-ui-fonts.ps1` 原先把源码里**所有**汉字（含注释）收进字库。仓库规定新增注释一律用中文，
+于是字形数从约 300 涨到 909，16 px + 12 px 两个字体多出约 250 KB 固件体积，而这些字永远不会显示。
+现在脚本用一个交替正则只提取字符串字面量（同时跳过字符字面量、行注释、块注释，所以字符串里的 `//` 与
+`'"'` 不会误判），字形数回到 352。**以后加屏幕文字照常重跑脚本；写中文注释不再影响字库。**

@@ -68,8 +68,22 @@ $scanFiles += Get-ChildItem -Path (Join-Path $RepoRoot 'main/standby') -Filter '
 $scanFiles += Get-Item -LiteralPath (Join-Path $RepoRoot 'main/assets/lang_config.h')
 
 $chars = New-Object 'System.Collections.Generic.SortedSet[int]'
+# 只收集「字符串字面量」里的字符，不收注释。
+# 为什么：仓库规定新增注释一律用中文，如果连注释里的汉字也收进字库，字形数会从
+# 约 300 涨到 900 以上，16 px 与 12 px 两个字体一共多出约 250 KB 固件体积，
+# 而这些字永远不会显示在屏幕上。
+# 用一个交替正则同时匹配「字符字面量 / 字符串 / 行注释 / 块注释」，按出现顺序消费，
+# 这样字符串里的 // （例如 URL）不会被误当成注释，'"' 也不会被误当成字符串起点。
+$tokenPattern = [regex]::new(
+    "'(?:\\.|[^'\\\r\n])'|`"(?:\\.|[^`"\\\r\n])*`"|//[^\r\n]*|/\*[\s\S]*?\*/")
+
 foreach ($file in $scanFiles) {
-    $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+    $raw = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+    $literals = New-Object System.Text.StringBuilder
+    foreach ($match in $tokenPattern.Matches($raw)) {
+        if ($match.Value.StartsWith('"')) { [void]$literals.Append($match.Value) }
+    }
+    $text = $literals.ToString()
     foreach ($ch in $text.ToCharArray()) {
         $code = [int][char]$ch
         # ASCII printable, Latin-1 supplement (degree sign), CJK punctuation and CJK ideographs.

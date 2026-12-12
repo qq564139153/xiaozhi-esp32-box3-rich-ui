@@ -207,6 +207,12 @@ void StandbyService::WeatherLoop() {
         if (network_connected_.load()) {
             UiWeatherInfo weather;
             if (client.Fetch(weather)) {
+                {
+                    // 留一份副本给雷达问候用，见 GetLatestWeather。
+                    std::lock_guard<std::mutex> lock(weather_mutex_);
+                    latest_weather_ = weather;
+                    latest_weather_us_ = esp_timer_get_time();
+                }
                 display_->SetWeatherInfo(weather);
                 wait_ms = static_cast<uint32_t>(CONFIG_RICH_UI_WEATHER_REFRESH_MIN) * 60 * 1000;
             } else {
@@ -220,6 +226,19 @@ void StandbyService::WeatherLoop() {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 #endif
+}
+
+bool StandbyService::GetLatestWeather(UiWeatherInfo& out, int max_age_sec) const {
+    std::lock_guard<std::mutex> lock(weather_mutex_);
+    if (!latest_weather_.valid || latest_weather_us_ == 0) {
+        return false;
+    }
+    const int64_t age_us = esp_timer_get_time() - latest_weather_us_;
+    if (age_us > static_cast<int64_t>(max_age_sec) * 1000000) {
+        return false;
+    }
+    out = latest_weather_;
+    return true;
 }
 
 void StandbyService::RefreshWeatherNow() {

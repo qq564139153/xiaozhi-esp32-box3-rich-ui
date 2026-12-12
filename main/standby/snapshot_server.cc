@@ -182,12 +182,54 @@ esp_err_t SnapshotServer::PresenceHandler(httpd_req_t* request) {
 #if CONFIG_RICH_UI_PRESENCE_ENABLE
     // 报告「有人/无人」判定与统计。?greet=1 会立刻强制一次问候，用来在雷达
     // 协议未确认时也能实机验证「亮屏 + 出声 + 出字幕」整条链路。
-    char query[64] = {0};
+    //
+    // 问候是按时间/天气拼的，等真实时段太慢，所以 greet=1 时可以附带伪造项：
+    //   hour=0..23  weekday=0..6（0=周日）  wx=1..8（UiWeatherKind：1 晴 2 少云 3 阴
+    //   4 雾 5 毛毛雨 6 雨 7 雪 8 雷雨）  wx=0 表示模拟没有天气数据
+    //   temp=<摄氏度>  pop=<降水概率 0..100>
+    //
+    // 另有两个验证「雷达聊天开关」的入口：
+    //   chat=0|1   等同于在快捷面板里点开关（写入 NVS，重启后保持）
+    //   arrive=1   模拟「离开够久后重新出现」，走真实路径，会被开关和冷却拦住
+    char query[128] = {0};
     if (httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK) {
         char value[16] = {0};
+        if (httpd_query_key_value(query, "chat", value, sizeof(value)) == ESP_OK) {
+            PresenceService::GetInstance().SetGreetingEnabled(strcmp(value, "1") == 0);
+        }
+        if (httpd_query_key_value(query, "arrive", value, sizeof(value)) == ESP_OK &&
+            strcmp(value, "1") == 0) {
+            PresenceService::GetInstance().SimulateArrival();
+        }
         if (httpd_query_key_value(query, "greet", value, sizeof(value)) == ESP_OK &&
             strcmp(value, "1") == 0) {
-            PresenceService::GetInstance().TriggerGreeting();
+            PresenceDebugOverride override_context;
+            bool has_override = false;
+            if (httpd_query_key_value(query, "hour", value, sizeof(value)) == ESP_OK) {
+                override_context.hour = atoi(value);
+                has_override = true;
+            }
+            if (httpd_query_key_value(query, "weekday", value, sizeof(value)) == ESP_OK) {
+                override_context.weekday = atoi(value);
+                has_override = true;
+            }
+            if (httpd_query_key_value(query, "wx", value, sizeof(value)) == ESP_OK) {
+                const int kind = atoi(value);
+                override_context.no_weather = kind == 0;
+                override_context.kind = kind;
+                has_override = true;
+            }
+            if (httpd_query_key_value(query, "temp", value, sizeof(value)) == ESP_OK) {
+                override_context.has_temperature = true;
+                override_context.temperature = static_cast<float>(atof(value));
+                has_override = true;
+            }
+            if (httpd_query_key_value(query, "pop", value, sizeof(value)) == ESP_OK) {
+                override_context.precipitation_probability = atoi(value);
+                has_override = true;
+            }
+            PresenceService::GetInstance().TriggerGreeting(has_override ? &override_context
+                                                                         : nullptr);
         }
     }
     const std::string state = PresenceService::GetInstance().DescribeState();

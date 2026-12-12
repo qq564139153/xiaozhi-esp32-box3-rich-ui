@@ -89,6 +89,7 @@ void QuickPanel::Destroy() {
     toggle_pills_.fill(nullptr);
     toggle_icons_.fill(nullptr);
     toggle_captions_.fill(nullptr);
+    toggle_count_ = 0;
     brightness_slider_ = nullptr;
     brightness_label_ = nullptr;
     volume_slider_ = nullptr;
@@ -221,31 +222,65 @@ lv_obj_t* QuickPanel::CreateToggle(lv_obj_t* parent, int x, int y, const char* i
 }
 
 void QuickPanel::BuildQuickToggles(lv_obj_t* parent) {
-    const int total = kToggleSize * 4 + kToggleGap * 3;
-    const int start_x = (width_ - total) / 2;
-
     struct Spec {
+        ToggleKind kind;
         const char* icon;
         const char* caption;
         bool active;
     };
-    const Spec specs[4] = {
-        {MATERIAL_SYMBOLS_VOLUME_OFF, "静音", muted_},
-        {MATERIAL_SYMBOLS_BRIGHTNESS_6, "夜灯", night_mode_},
-        {MATERIAL_SYMBOLS_REFRESH, "刷新", false},
-        {MATERIAL_SYMBOLS_CLOSE, "收起", false},
-    };
+    // 按显示顺序列出；「雷达聊天」只在被允许时才出现。
+    std::array<Spec, kMaxToggles> specs{};
+    int count = 0;
+    specs[count++] = {ToggleKind::kMute, MATERIAL_SYMBOLS_VOLUME_OFF, "静音", muted_};
+    specs[count++] = {ToggleKind::kNight, MATERIAL_SYMBOLS_BRIGHTNESS_6, "夜灯", night_mode_};
+    if (radar_chat_supported_) {
+        specs[count++] = {ToggleKind::kRadarChat, MATERIAL_SYMBOLS_CHAT_BUBBLE, "雷达聊天",
+                          radar_chat_};
+    }
+    specs[count++] = {ToggleKind::kRefresh, MATERIAL_SYMBOLS_REFRESH, "刷新", false};
+    specs[count++] = {ToggleKind::kClose, MATERIAL_SYMBOLS_CLOSE, "收起", false};
+    toggle_count_ = count;
 
-    for (int i = 0; i < 4; ++i) {
+    const int total = kToggleSize * count + kToggleGap * (count - 1);
+    const int start_x = (width_ - total) / 2;
+
+    for (int i = 0; i < count; ++i) {
         const int x = start_x + i * (kToggleSize + kToggleGap);
+        toggle_kinds_[i] = specs[i].kind;
         toggle_pills_[i] = CreateToggle(parent, x, kToggleRowY, specs[i].icon, specs[i].caption,
                                         specs[i].active, &toggle_icons_[i],
                                         &toggle_captions_[i], nullptr);
-        // The slot index travels in the user data so one handler serves all four.
+        // 同一个处理函数服务所有开关，事件里按对象找回位置，再按 toggle_kinds_ 分发。
         lv_obj_add_event_cb(toggle_pills_[i], ToggleEvent, LV_EVENT_CLICKED, this);
     }
 }
 
+int QuickPanel::SlotOf(ToggleKind kind) const {
+    for (int i = 0; i < toggle_count_; ++i) {
+        if (toggle_kinds_[i] == kind) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void QuickPanel::ApplyToggleStyle(int slot, bool active) {
+    if (slot < 0 || slot >= toggle_count_ || toggle_pills_[slot] == nullptr) {
+        return;
+    }
+    lv_obj_set_style_border_color(toggle_pills_[slot], lv_color_hex(active ? kMint : kPanelStroke),
+                                  0);
+    lv_obj_set_style_bg_color(toggle_pills_[slot], lv_color_hex(active ? kPanelRaised : kPanel), 0);
+    lv_obj_set_style_text_color(toggle_icons_[slot],
+                                lv_color_hex(active ? kMint : kTextSecondary), 0);
+    lv_obj_set_style_text_color(toggle_captions_[slot],
+                                lv_color_hex(active ? kTextPrimary : kTextTertiary), 0);
+}
+
+void QuickPanel::SetRadarChat(bool on) {
+    radar_chat_ = on;
+    ApplyToggleStyle(SlotOf(ToggleKind::kRadarChat), on);
+}
 void QuickPanel::BuildSliders(lv_obj_t* parent) {
     const int label_x = 14;
     const int slider_x = 60;
@@ -801,10 +836,9 @@ void QuickPanel::ToggleEvent(lv_event_t* event) {
         return;
     }
     lv_obj_t* target = lv_event_get_target_obj(event);
-    // The slot index is recovered by identity, which is cheap for four pills and
-    // avoids stashing pointers in user data that would need freeing.
+    // 按对象身份找回位置：开关最多 5 个，比把指针塞进 user data 再释放更简单。
     int slot = -1;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < self->toggle_count_; ++i) {
         if (self->toggle_pills_[i] == target) {
             slot = i;
             break;
@@ -814,35 +848,36 @@ void QuickPanel::ToggleEvent(lv_event_t* event) {
         return;
     }
 
-    switch (slot) {
-        case 0:  // mute
+    switch (self->toggle_kinds_[slot]) {
+        case ToggleKind::kMute:
             self->muted_ = !self->muted_;
             self->SetMuted(self->muted_);
             if (self->on_mute_) {
                 self->on_mute_(self->muted_);
             }
             break;
-        case 1:  // night mode
+        case ToggleKind::kNight:
             self->night_mode_ = !self->night_mode_;
-            lv_obj_set_style_border_color(self->toggle_pills_[1],
-                                          lv_color_hex(self->night_mode_ ? kMint : kPanelStroke), 0);
-            lv_obj_set_style_bg_color(self->toggle_pills_[1],
-                                      lv_color_hex(self->night_mode_ ? kPanelRaised : kPanel), 0);
-            lv_obj_set_style_text_color(self->toggle_icons_[1],
-                                        lv_color_hex(self->night_mode_ ? kMint : kTextSecondary), 0);
+            self->ApplyToggleStyle(slot, self->night_mode_);
             if (self->on_night_) {
                 self->on_night_(self->night_mode_);
             }
             break;
-        case 2:  // refresh weather
+        case ToggleKind::kRadarChat:
+            // 先改界面再通知外部：外部要写 NVS，不能让点击反馈等它。
+            self->radar_chat_ = !self->radar_chat_;
+            self->ApplyToggleStyle(slot, self->radar_chat_);
+            if (self->on_radar_chat_) {
+                self->on_radar_chat_(self->radar_chat_);
+            }
+            break;
+        case ToggleKind::kRefresh:
             if (self->on_refresh_) {
                 self->on_refresh_();
             }
             break;
-        case 3:  // close
+        case ToggleKind::kClose:
             self->Close();
-            break;
-        default:
             break;
     }
 }

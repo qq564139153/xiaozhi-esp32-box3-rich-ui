@@ -92,7 +92,7 @@ if(CONFIG_ESP_BOX3_RICH_UI)
             "standby/presence_service.cc"
         )
         # 预生成的问候语音片段。文件由 scripts/gen-presence-clips.py 生成，
-        # 与 presence_content.cc 的文案一一对应。走 EMBED_FILES 而不是 SOURCES：
+        # 与 presence_content.cc 的片段表一一对应。走 EMBED_FILES 而不是 SOURCES：
         # 音频不是 C 源码，编成 _binary_* 符号即可（与 LANG_SOUNDS 同理）。
         file(GLOB PRESENCE_CLIPS ${CMAKE_CURRENT_SOURCE_DIR}/assets/presence/*.ogg)
         list(APPEND PRESENCE_CLIP_FILES ${PRESENCE_CLIPS})

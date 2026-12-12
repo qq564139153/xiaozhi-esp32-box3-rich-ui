@@ -82,6 +82,16 @@ public:
     void SetMuteCallback(ToggleCallback callback) { on_mute_ = std::move(callback); }
     void SetRefreshCallback(ActionCallback callback) { on_refresh_ = std::move(callback); }
     void SetNightModeCallback(ToggleCallback callback) { on_night_ = std::move(callback); }
+    void SetRadarChatCallback(ToggleCallback callback) { on_radar_chat_ = std::move(callback); }
+
+    // 「雷达聊天」开关：控制雷达触发的主动问候是否出声。
+    // 面板本身不知道雷达与持久化，只上报意图；是否显示这个开关也由外部决定
+    // （没有雷达功能的构建里不该出现一个点了没用的按钮）。
+    // 必须在 Create() 之前调用，因为开关是 Create 时一并建出来的。
+    void SetRadarChatSupported(bool supported) { radar_chat_supported_ = supported; }
+    // 把当前开关状态推进界面（来自 NVS 的初始值，或别处改动后的同步）。
+    void SetRadarChat(bool on);
+    bool RadarChatSupported() const { return radar_chat_supported_; }
 
 private:
     void BuildScrim(lv_obj_t* parent);
@@ -114,10 +124,20 @@ private:
     lv_obj_t* battery_label_ = nullptr;
     lv_obj_t* wifi_label_ = nullptr;
 
-    // Quick toggles: mute, night mode, refresh weather, close.
-    std::array<lv_obj_t*, 4> toggle_pills_{};
-    std::array<lv_obj_t*, 4> toggle_icons_{};
-    std::array<lv_obj_t*, 4> toggle_captions_{};
+    // 快捷开关一行最多 5 个：静音、夜灯、雷达聊天（可选）、刷新、收起。
+    // 位置由 toggle_kinds_ 决定，不再靠固定下标，这样「雷达聊天」不存在时
+    // 其余按钮自动顺位，事件处理也不会点到错的功能。
+    static constexpr int kMaxToggles = 5;
+    enum class ToggleKind : uint8_t { kMute, kNight, kRadarChat, kRefresh, kClose };
+    std::array<lv_obj_t*, kMaxToggles> toggle_pills_{};
+    std::array<lv_obj_t*, kMaxToggles> toggle_icons_{};
+    std::array<lv_obj_t*, kMaxToggles> toggle_captions_{};
+    std::array<ToggleKind, kMaxToggles> toggle_kinds_{};
+    int toggle_count_ = 0;
+    // 返回某类开关所在的位置，不存在返回 -1。
+    int SlotOf(ToggleKind kind) const;
+    // 统一的开关高亮样式：边框、底色、图标色、文字色一起切。
+    void ApplyToggleStyle(int slot, bool active);
 
     lv_obj_t* brightness_slider_ = nullptr;
     lv_obj_t* brightness_label_ = nullptr;
@@ -128,6 +148,7 @@ private:
     IntCallback on_volume_;
     ToggleCallback on_mute_;
     ToggleCallback on_night_;
+    ToggleCallback on_radar_chat_;
     ActionCallback on_refresh_;
 
     int width_ = 320;
@@ -138,6 +159,8 @@ private:
     bool dragging_ = false;
     bool muted_ = false;
     bool night_mode_ = false;
+    bool radar_chat_supported_ = false;
+    bool radar_chat_ = true;  // 与 NVS 默认值一致；真实值由 SetRadarChat 推入
     int drag_start_y_ = 0;
     int drag_start_panel_y_ = 0;
     int last_drag_y_ = 0;
