@@ -12,9 +12,13 @@
 | [06-acceptance.md](06-acceptance.md) | 构建、烧录、实机日志和待验收项 | 持续更新 |
 | [07-session-retrospective.md](07-session-retrospective.md) | 整个改造会话的成功、失败与可复用经验 | 已完成 |
 | [08-progress.md](08-progress.md) | **进度台账（唯一进度事实来源）** | 2026-12-12 审计 |
-| [mockups/ui-scenes.png](mockups/ui-scenes.png) | 6 个核心场景的视觉草图（Pillow 生成） | 参考 |
+| [09-ui-interaction-map.md](09-ui-interaction-map.md) | **UI 思维导图：目标 / 实机 / 差距对照** | 2026-12-12 建立 |
+| [mockups/ui-scenes.png](mockups/ui-scenes.png) | 6 个核心场景的**目标**视觉草图（Pillow 生成） | 参考 |
+| [mockups/ui-target-vs-actual.png](mockups/ui-target-vs-actual.png) | **目标 / 代码实际 / 实机截图** 三列对照 | 2026-12-12 建立 |
 
 ![UI scenes](mockups/ui-scenes.png)
+
+![目标 vs 代码 vs 实机](mockups/ui-target-vs-actual.png)
 
 ## 给实现方的入口
 
@@ -34,6 +38,7 @@
 - M3 已落地 Listening/Thinking/Speaking 动效、三句字幕缓存、GT911/TT21100 自动探测、LVGL 触摸输入和环境模式点击退出。
 - M4 已加入 16 px Noto CJK 静态子集、官方固件自动覆盖保护和富 UI 开/关构建矩阵；**24 h 长稳、帧率、天气/触摸关闭两种构建组合尚未验证**。
 - 环境模式底部提示仍为英文硬编码、天气卡无 30 s 冷却、环境模式布局偏离 §5.5 —— 详见 `08-progress.md` §5。
+- 实机实测另发现两处**视觉严重**缺陷：说话时用户/助手字幕重叠且下行被裁、环境模式大时钟因 `transform_scale` 右移侵入天气卡。定位与修复建议见 [`09-ui-interaction-map.md`](09-ui-interaction-map.md) §5。
 - 最新富 UI 固件应用大小 `0x2A6B60`，应用分区余量 33%；实机 GT911、语音全链路、官方 OTA/MQTT、天气请求和局域网截图均通过。
 
 ## 基线

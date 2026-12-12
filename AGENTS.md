@@ -35,6 +35,19 @@ offsets `0x30`/`0x70` does, so it belongs in a skill.
 Always update `08-progress.md` when work advances, and fix stale checkboxes in
 `04-roadmap.md` at the same time so plan and reality do not diverge.
 
+### Where scratch files belong
+
+Keep every temporary artifact inside this repository under `tmp/` (already
+git-ignored), never in `%TEMP%` or any other location outside the checkout.
+Screenshots, captured logs, and intermediate renders are evidence: they must stay
+next to the code they justify so a later reader can promote the useful ones into
+`docs/`. Use `scripts/capture-snapshot.ps1` for device frames; it writes to
+`tmp/captures/` by default.
+
+Promote only the frames that prove a specific defect into
+`docs/rich-ui/mockups/actual/`, and name them for the scene they show. Delete
+scratch files that no longer support a conclusion.
+
 Do not equate a successful compile with hardware validation. Record failed
 approaches that would otherwise be retried, exact runtime symptoms, root cause,
 and the verification method.

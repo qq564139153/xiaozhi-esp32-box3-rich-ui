@@ -99,6 +99,25 @@ I (7678) WeatherClient: Weather updated: 19.0 C, code=51, humidity=70%
 
 ## 5. 待修问题（按可交付性排序）
 
+### P0-A 说话/聆听时用户与助手字幕重叠，且下行被裁（实机复现）
+
+`main/display/rich_ui/rich_ui_display.cc:256-274`。
+
+- `subtitle_box_` 为 `300×66`，`pad_all=6`，可用内高 `54`。
+- `user_text_label_` 对齐 `LV_ALIGN_TOP_LEFT(0,0)`，占 `0..28`（20 px 字体 `.line_height=28`）。
+- `assistant_text_label_` 对齐 `LV_ALIGN_BOTTOM_LEFT(0,0)` 且**固定高 `42`**，占 `54-42=12..54`。
+- 两者在 `12..28` 区间**重叠**；助手文本高 42 只容 1.5 行，第 2 行被裁。
+- 实机表现：字幕互相压字、底部一行只露出上半截。证据见 `09-ui-interaction-map.md` §5 与
+  `mockups/actual/live-speaking-*.jpg`。
+
+### P0-B 环境模式大时钟位置错误、字号不符
+
+`rich_ui_display.cc:287-294`。
+
+- 使用 `lv_obj_set_style_transform_scale(..., 512)` 放大 16 px 字体，而非规范要求的 48 px
+  Montserrat；LVGL 缩放以对象左上为轴，导致数字整体右移侵入天气卡。
+- 实机实测：数字高约 33 px（16×2），中心 x≈192；规范要求 `x=16,y=38`、48 px、无 transform。
+
 ### P1 环境模式底部提示文案错误
 
 `main/display/rich_ui/rich_ui_display.cc:364` 硬编码英文 `"Tap weather to refresh"`。
@@ -137,10 +156,14 @@ I (7678) WeatherClient: Weather updated: 19.0 C, code=51, humidity=70%
 
 ## 6. 建议下一步
 
-1. 修 P1 + P2（两处小改动，改完可立即烧录复验）。
-2. 修 P3 布局，按 `02-ui-spec.md` §5.5 对齐。
-3. 补 M4 构建矩阵两种组合 + 24 h 长稳记录。
-4. 做 M5：根 `README.md` 改写 + 打 tag。
+1. 修 P0-A + P0-B（两处 `file:line` 级小改动，可直接观察效果）。
+2. 修 P1 + P2（文案与冷却，小改动可立即烧录复验）。
+3. 修 P3 布局，按 `02-ui-spec.md` §5.5 对齐。
+4. 补 M4 构建矩阵两种组合 + 24 h 长稳记录。
+5. 做 M5：根 `README.md` 改写 + 打 tag。
+
+> 每一步修完，回到 [`09-ui-interaction-map.md`](09-ui-interaction-map.md) 更新对照表，
+> 并重新跑 `python docs/rich-ui/mockups/render_actual.py` 让对照图与源码同步。
 
 ---
 
