@@ -13,6 +13,7 @@
 | [07-session-retrospective.md](07-session-retrospective.md) | 整个改造会话的成功、失败与可复用经验 | 已完成 |
 | [08-progress.md](08-progress.md) | **进度台账（唯一进度事实来源）** | 2026-12-12 审计 |
 | [09-ui-interaction-map.md](09-ui-interaction-map.md) | **UI 思维导图：目标 / 实机 / 差距对照** | 2026-12-12 建立 |
+| [11-debug-toolchain.md](11-debug-toolchain.md) | **真机调试工具链：烧录取证、手势注入、`/state` 端点** | 2026-12-12 建立 |
 | [mockups/ui-scenes.png](mockups/ui-scenes.png) | 6 个核心场景的**目标**视觉草图（Pillow 生成） | 参考 |
 | [mockups/ui-target-vs-actual.png](mockups/ui-target-vs-actual.png) | **目标 / 代码实际 / 实机截图** 三列对照 | 2026-12-12 建立 |
 
@@ -33,13 +34,20 @@
 > 详细台账见 [`08-progress.md`](08-progress.md)（含固件一致性验证与待修问题清单）。
 
 - M0 文档基线完成。
-- M1 已落地 `Display` 场景接口、`RichUiDisplay` 骨架、状态栏电池/静音/网络逻辑、Application 状态映射、Kconfig/CMake 和 BOX-3 条件实例化。
+- M1 已落地 `Display` 场景接口、`RichUiDisplay` 骨架、状态栏、Application 状态映射、Kconfig/CMake 和 BOX-3 条件实例化。
 - M2 已落地 SNTP/广州 Open-Meteo 天气、60 秒环境模式、人物呼吸/眨眼和矢量天气图标；实机时间、天气和官方服务验证通过。
-- M3 已落地 Listening/Thinking/Speaking 动效、三句字幕缓存、GT911/TT21100 自动探测、LVGL 触摸输入和环境模式点击退出。
-- M4 已加入 16 px Noto CJK 静态子集、官方固件自动覆盖保护和富 UI 开/关构建矩阵；**24 h 长稳、帧率、天气/触摸关闭两种构建组合尚未验证**。
-- 环境模式底部提示仍为英文硬编码、天气卡无 30 s 冷却、环境模式布局偏离 §5.5 —— 详见 `08-progress.md` §5。
-- 实机实测另发现两处**视觉严重**缺陷：说话时用户/助手字幕重叠且下行被裁、环境模式大时钟因 `transform_scale` 右移侵入天气卡。定位与修复建议见 [`09-ui-interaction-map.md`](09-ui-interaction-map.md) §5。
-- 最新富 UI 固件应用大小 `0x2A6B60`，应用分区余量 33%；实机 GT911、语音全链路、官方 OTA/MQTT、天气请求和局域网截图均通过。
+- M3 已落地 Listening/Thinking/Speaking 动效、GT911/TT21100 自动探测、LVGL 触摸输入和环境模式点击退出。
+- **M4 新增（2026-12-12）**：
+  - **顶部状态栏常驻**：Wi-Fi / 电量 / 音量 / 时钟 + 下拉手柄。
+  - **顶部下滑快捷控制面板**：Overlay 实现，跟手拖动 + 吸附，含静音/夜灯/刷新/收起、亮度与音量滑块。
+  - **机器人形象重做**：有手有脚、头顶会摆动的小啾啾、眉毛表情、待机手势动画、点击反馈，Kconfig 可自定义配色与形态。
+  - **环境模式按规范重排**：真 48 px 大时钟、`112×184` 天气卡、三行温湿度、「我在这儿」气泡、中文提示 10 s 淡出。
+  - 构建矩阵 4 种组合（富 UI 开/关、天气开/关、触摸开/关）**全部通过**。
+- 已修复缺陷（详见 `08-progress.md` §5）：字幕重叠、时钟缩放、英文硬编码、天气卡无冷却、
+  **聊天刷新整屏闪烁**、点人物后空白、面板被场景埋掉、**滑块拖不动**、**夜灯不还原亮度**。
+- 最新富 UI 固件应用大小 `0x2B36D0`，应用分区余量 31%。
+- 仍未完成：24 h 长稳与帧率/堆曲线测量、环境模式实机验收图（设备因环境声音持续唤醒）、
+  根 `README.md` 改写（DOC-01）、M5 发布。
 
 ## 基线
 

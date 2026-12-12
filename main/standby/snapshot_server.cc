@@ -1,8 +1,11 @@
 #include "snapshot_server.h"
 
+#include <cJSON.h>
 #include <esp_log.h>
+#include <esp_system.h>
 
 #include <string>
+#include <vector>
 
 #define TAG "SnapshotServer"
 
@@ -30,26 +33,31 @@ bool SnapshotServer::Start(Display* display) {
     config.server_port = CONFIG_RICH_UI_SNAPSHOT_PORT;
     config.stack_size = 8192;
     config.lru_purge_enable = true;
+    // Gesture injection holds the connection while the sequence plays out, so
+    // allow a longer receive/send timeout than the default.
+    config.recv_wait_timeout = 10;
+    config.send_wait_timeout = 10;
     if (httpd_start(&server_, &config) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start snapshot server on port %d", CONFIG_RICH_UI_SNAPSHOT_PORT);
         server_ = nullptr;
         return false;
     }
 
-    httpd_uri_t snapshot_uri = {
-        .uri = "/snapshot.jpg",
-        .method = HTTP_GET,
-        .handler = SnapshotHandler,
-        .user_ctx = this,
+    const httpd_uri_t handlers[] = {
+        {.uri = "/snapshot.jpg", .method = HTTP_GET, .handler = SnapshotHandler, .user_ctx = this},
+        {.uri = "/touch", .method = HTTP_POST, .handler = TouchHandler, .user_ctx = this},
+        {.uri = "/state", .method = HTTP_GET, .handler = StateHandler, .user_ctx = this},
     };
-    if (httpd_register_uri_handler(server_, &snapshot_uri) != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to register snapshot endpoint");
-        httpd_stop(server_);
-        server_ = nullptr;
-        return false;
+    for (const auto& handler : handlers) {
+        if (httpd_register_uri_handler(server_, &handler) != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to register endpoint %s", handler.uri);
+            httpd_stop(server_);
+            server_ = nullptr;
+            return false;
+        }
     }
 
-    ESP_LOGI(TAG, "Snapshot endpoint: http://<device-ip>:%d/snapshot.jpg",
+    ESP_LOGI(TAG, "Validation endpoints on port %d: /snapshot.jpg /touch /state",
              CONFIG_RICH_UI_SNAPSHOT_PORT);
     return true;
 }
@@ -68,4 +76,112 @@ esp_err_t SnapshotServer::SnapshotHandler(httpd_req_t* request) {
     httpd_resp_set_type(request, "image/jpeg");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     return httpd_resp_send(request, jpeg.data(), jpeg.size());
+}
+
+esp_err_t SnapshotServer::StateHandler(httpd_req_t* request) {
+    auto* server = static_cast<SnapshotServer*>(request->user_ctx);
+    if (server == nullptr || server->display_ == nullptr) {
+        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Display unavailable");
+    }
+
+    std::string state = server->display_->DescribeUiState();
+    if (state.empty()) {
+        state = "{\"error\":\"state unavailable\"}";
+    }
+    httpd_resp_set_type(request, "application/json");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return httpd_resp_send(request, state.c_str(), state.size());
+}
+
+esp_err_t SnapshotServer::TouchHandler(httpd_req_t* request) {
+    auto* server = static_cast<SnapshotServer*>(request->user_ctx);
+    if (server == nullptr || server->display_ == nullptr) {
+        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Display unavailable");
+    }
+
+    // Body: {"action":"swipe-down","points":[[x,y],...],"hold_ms":60}
+    // The points array is authoritative; "action" is informational so the host
+    // can name what it sent without the firmware needing to know the gestures.
+    const size_t max_body = 4096;
+    if (request->content_len <= 0 || request->content_len > static_cast<int>(max_body)) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Bad content length");
+    }
+
+    std::string body(request->content_len, '\0');
+    size_t received = 0;
+    while (received < body.size()) {
+        const int ret = httpd_req_recv(request, body.data() + received, body.size() - received);
+        if (ret <= 0) {
+            if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
+                continue;
+            }
+            return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Receive failed");
+        }
+        received += static_cast<size_t>(ret);
+    }
+
+    cJSON* root = cJSON_Parse(body.c_str());
+    if (root == nullptr) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    }
+
+    std::vector<UiTouchPoint> points;
+    const cJSON* json_points = cJSON_GetObjectItemCaseSensitive(root, "points");
+    if (cJSON_IsArray(json_points)) {
+        const cJSON* item = nullptr;
+        cJSON_ArrayForEach(item, json_points) {
+            if (!cJSON_IsArray(item)) {
+                continue;
+            }
+            const cJSON* jx = cJSON_GetArrayItem(item, 0);
+            const cJSON* jy = cJSON_GetArrayItem(item, 1);
+            if (cJSON_IsNumber(jx) && cJSON_IsNumber(jy)) {
+                UiTouchPoint point;
+                point.x = jx->valueint;
+                point.y = jy->valueint;
+                points.push_back(point);
+            }
+        }
+    }
+
+    int hold_ms = 60;
+    const cJSON* json_hold = cJSON_GetObjectItemCaseSensitive(root, "hold_ms");
+    if (cJSON_IsNumber(json_hold)) {
+        hold_ms = json_hold->valueint;
+    }
+    int delay_ms = 20;
+    const cJSON* json_delay = cJSON_GetObjectItemCaseSensitive(root, "delay_ms");
+    if (cJSON_IsNumber(json_delay)) {
+        delay_ms = json_delay->valueint;
+    }
+    const cJSON* json_action = cJSON_GetObjectItemCaseSensitive(root, "action");
+    // Copy into a fixed buffer before deleting the JSON tree: the pointer would
+    // otherwise dangle and the response echoed truncated garbage.
+    char action[24] = "custom";
+    if (cJSON_IsString(json_action) && json_action->valuestring != nullptr) {
+        snprintf(action, sizeof(action), "%s", json_action->valuestring);
+    }
+
+    cJSON_Delete(root);
+
+    if (points.empty()) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "No points");
+    }
+    if (points.size() > 64) {
+        points.resize(64);
+    }
+
+    const bool ok = server->display_->InjectTouchGesture(points, delay_ms, hold_ms);
+    if (!points.empty()) {
+        server->SetLastTouch(points.back().x, points.back().y);
+    }
+
+    char response[192];
+    snprintf(response, sizeof(response),
+             "{\"ok\":%s,\"action\":\"%s\",\"points\":%u,\"count\":%u,\"free_heap\":%u}",
+             ok ? "true" : "false", action, static_cast<unsigned>(points.size()),
+             static_cast<unsigned>(server->touch_count_),
+             static_cast<unsigned>(esp_get_free_heap_size()));
+    httpd_resp_set_type(request, "application/json");
+    return httpd_resp_sendstr(request, response);
 }

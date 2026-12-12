@@ -1,7 +1,13 @@
 #include "standby_service.h"
 
 #include "ui_types.h"
+
+// The header is only needed when weather is compiled in; including it
+// unconditionally also pulled the weather Kconfig values into the no-weather
+// build, which is what broke that configuration.
+#if CONFIG_RICH_UI_WEATHER_ENABLE
 #include "weather_client.h"
+#endif
 
 #include "board.h"
 

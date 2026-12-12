@@ -74,13 +74,23 @@ list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/boards/common)
 if(CONFIG_ESP_BOX3_RICH_UI)
     list(APPEND SOURCES
         "display/rich_ui/avatar.cc"
+        "display/rich_ui/quick_panel.cc"
         "display/rich_ui/rich_ui_display.cc"
+        "display/rich_ui/rich_ui_font_12.c"
         "display/rich_ui/rich_ui_font_16.c"
+        "display/rich_ui/rich_ui_font_clock_28.c"
+        "display/rich_ui/rich_ui_font_clock_48.c"
         "display/rich_ui/weather_icon.cc"
         "standby/snapshot_server.cc"
         "standby/standby_service.cc"
-        "standby/weather_client.cc"
     )
+    # weather_client.cc is only referenced from StandbyService under
+    # CONFIG_RICH_UI_WEATHER_ENABLE, so exclude it from the build entirely when
+    # weather is disabled. Compiling it unconditionally required the weather
+    # latitude/longitude Kconfig values to exist even in the no-weather build.
+    if(CONFIG_RICH_UI_WEATHER_ENABLE)
+        list(APPEND SOURCES "standby/weather_client.cc")
+    endif()
     list(APPEND INCLUDE_DIRS
         "display/rich_ui"
         "standby"

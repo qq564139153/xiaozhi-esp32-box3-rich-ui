@@ -993,7 +993,11 @@ if ESP_BOX3_RICH_UI
     config RICH_UI_WEATHER_CITY
         string "Weather city label"
         default "广州"
-        depends on RICH_UI_WEATHER_ENABLE
+        help
+            Shown in the status bar in ambient mode, and as the placeholder when
+            weather is unavailable. Deliberately NOT gated on
+            RICH_UI_WEATHER_ENABLE: with weather disabled the UI still needs a
+            city string, and gating it broke that build configuration.
 
     config RICH_UI_TIMEZONE
         string "POSIX timezone"
@@ -1037,6 +1041,56 @@ if ESP_BOX3_RICH_UI
     config RICH_UI_RAIN_SNOW_FX
         bool "Rain/snow particles in ambient mode"
         default y
+
+    config RICH_UI_QUICK_PANEL
+        bool "Swipe-down quick control panel"
+        default y
+        depends on RICH_UI_TOUCH_ENABLE
+        help
+            Adds an Android-style control centre overlay: swipe down from the
+            status bar to reveal brightness, volume, mute and a weather refresh.
+            The panel is an overlay, so the scene underneath keeps running.
+
+    menu "Avatar appearance"
+        help
+            Build-time restyling of the "小智" robot. Everything is drawn with
+            LVGL primitives, so a fork can change the character without touching
+            the drawing code.
+
+        config RICH_UI_AVATAR_STYLE
+            int "Head style (0 = round-cornered robot, 1 = soft round, 2 = square)"
+            default 0
+            range 0 2
+
+        config RICH_UI_AVATAR_EYE
+            int "Eye style (0 = rounded rect, 1 = oval, 2 = arc)"
+            default 0
+            range 0 2
+
+        config RICH_UI_AVATAR_PRIMARY_COLOR
+            hex "Primary colour (eyes, antenna, mouth)"
+            default 0x5EEAD4
+
+        config RICH_UI_AVATAR_ACCENT_COLOR
+            hex "Accent colour (scarf, speaking mouth)"
+            default 0x818CF8
+
+        config RICH_UI_AVATAR_VISOR_ENABLE
+            bool "Dark face visor"
+            default y
+
+        config RICH_UI_AVATAR_BLUSH_ENABLE
+            bool "Blush marks for emotional expressions"
+            default y
+
+        config RICH_UI_AVATAR_ANTENNA_ENABLE
+            bool "Antenna with a breathing light"
+            default y
+
+        config RICH_UI_AVATAR_CHEST_LIGHT_ENABLE
+            bool "Chest indicator light"
+            default y
+    endmenu
 endif
 
 config JC4827W543_EXTERNAL_AMP

@@ -24,6 +24,13 @@
 class LvglFont;
 class LvglImage;
 
+// A synthetic pointer sample used to exercise gestures without a finger.
+// See Display::InjectTouchGesture().
+struct UiTouchPoint {
+    int x = 0;
+    int y = 0;
+};
+
 class Theme {
 public:
     Theme(const std::string& name) : name_(name) {}
@@ -104,6 +111,21 @@ public:
         (void)quality;
         return false;
     }
+
+    // Replays a pointer path through the real LVGL input path. Used by the
+    // local validation endpoints so gestures can be driven from the host.
+    // Returns false when the display cannot synthesise input.
+    virtual bool InjectTouchGesture(const std::vector<UiTouchPoint>& points, int step_delay_ms,
+                                    int hold_ms) {
+        (void)points;
+        (void)step_delay_ms;
+        (void)hold_ms;
+        return false;
+    }
+
+    // A short human-readable description of what the UI is currently showing,
+    // returned by the /state endpoint. Empty when unsupported.
+    virtual std::string DescribeUiState() const { return std::string(); }
 
     inline int width() const { return width_; }
     inline int height() const { return height_; }

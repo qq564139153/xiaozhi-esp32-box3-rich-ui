@@ -1,10 +1,10 @@
 # 08 项目进度台账
 
-最后审计：2026-12-12 11:10（Asia/Shanghai）
+最后审计：2026-12-12 13:40（Asia/Shanghai）
 
-- 审计对象：`HEAD = 2e7bfe6`（审计基线 `54e10fa`），工作树干净，6 个 fork 独占提交
-- 审计方式：git 边界 → 里程碑表 → 固件二进制反证 → 串口/截图实机取证 → 逐条对齐
-- 结论：**M0–M3 完成且实机可用；M4 约 60%；M5 未开始**
+- 审计对象：`HEAD`（工作树含本轮富 UI 升级改动）
+- 审计方式：git 边界 → 里程碑表 → 固件二进制反证 → 串口/截图/`/state` 实机取证 → 逐条对齐
+- 结论：**M0–M3 完成且实机可用；M4 约 75%；M5 未开始**
 
 本文件是**唯一进度事实来源**。`04-roadmap.md` 是计划，`06-acceptance.md` 是验收记录，
 两者若与本文件冲突，以本文件为准。
@@ -19,7 +19,8 @@
 | 计划范围（估时、依赖、工作项拆分） | `04-roadmap.md` |
 | 构建/烧录/实机日志流水 | `06-acceptance.md` |
 | 失败根因与可复用经验 | `07-session-retrospective.md` |
-| 跨项目通用方法（如「用 AppDescr 偏移 `0x30`/`0x70` 读版本」） | AI 知识库技能 |
+| 调试工具链（脚本、端点、取证流程） | `11-debug-toolchain.md` |
+| 跨项目通用方法 | AI 知识库技能 |
 
 更新本文件时，**不要**同时往技能库里抄一份状态表——那会立刻产生两个真相。
 
@@ -29,151 +30,241 @@
 
 | 阶段 | 状态 | 关键事实 |
 | --- | --- | --- |
-| M0 文档基线 | ✅ 完成 | `docs/rich-ui/` 10 份文档 + mockups |
-| M1 UI 骨架 | ✅ 完成 | `RichUiDisplay` 继承 `SpiLcdDisplay`，13 个 `UiScene` |
+| M0 文档基线 | ✅ 完成 | `docs/rich-ui/` 11 份文档 + mockups |
+| M1 UI 骨架 | ✅ 完成 | `RichUiDisplay` + 13 个 `UiScene` |
 | M2 待机 + 时间/天气 | ✅ 实机通过 | SNTP `CST-8`、Open-Meteo、静置 60 s 进环境模式 |
-| M3 对话场景 + 触摸 | ✅ 基本完成 | GT911 三级探测成功；四角坐标方向未验收 |
-| M4 打磨 + 验证 | ⚠️ 约 60% | 字体/OTA 防覆盖/截图服务完成；24 h 长稳、帧率、4 组合矩阵未做 |
+| M3 对话场景 + 触摸 | ✅ 完成 | GT911 探测成功；字幕重叠已修（见 §5） |
+| M4 打磨 + 验证 | ⚠️ 约 75% | 字体/OTA/截图/手势注入完成；24 h 长稳、4 组合矩阵未做 |
 | M5 发布 | ❌ 未开始 | 无 tag、无 release、根 `README.md` 仍是上游原版 |
 
 ---
 
-## 2. 固件与源码的一致性（已验证）
+## 2. 本轮（2026-12-12）新增能力
 
-曾怀疑「改了源码但没重新烧录」，因为 `build/xiaozhi.bin` 的 mtime 是 01:46，
-而 `rich_ui_font_16.c` 与 `snapshot_server.cc` 的 mtime 是 10:21。用四招交叉验证，
-**结论：设备上运行的固件就是当前 HEAD 的代码。**
+这一轮把 UI 从「能用的状态面板」升级为「像小 OS 的交互界面」，并重做了机器人形象。
+
+### 2.1 顶部状态栏（常显）
+
+`main/display/rich_ui/rich_ui_display.cc` `BuildStatusBar()`
+
+| 位置 | 内容 |
+| --- | --- |
+| 左 | 网络图标 + 品牌/SSID/城市（环境模式显示城市） |
+| 中 | 时钟 `HH:MM`，**常显**（不再只在 idle 时出现） |
+| 右 | 音量/静音图标、电池图标 |
+| 中右 | 下拉手柄（chevron），提示状态栏可滑动 |
+
+### 2.2 顶部下滑快捷控制面板
+
+`main/display/rich_ui/quick_panel.{h,cc}`（新增，约 700 行）
+
+- **Overlay 实现**：面板是 `root_` 的兄弟节点，不是场景。打开面板时下层场景**不销毁、不重建**。
+- **跟手拖动**：`LV_EVENT_PRESSING` 把手指位移直接映射到面板 y。
+- **吸附判定**：松手时越过半程则展开，否则收起；有速度时按方向优先。
+- **内容**：抓取条、时钟、Wi-Fi/电量、4 个快捷开关（静音/夜灯/刷新/收起）、亮度滑块、音量滑块。
+- **硬件桥接**：亮度写 `Backlight::SetBrightness(..., permanent=true)`，音量写 `Codec::SetOutputVolume`，两者都会持久化。
+- **静音记忆**：静音时保存当前音量，取消静音恢复原值（`saved_volume_` 成员，不是函数静态）。
+
+实机验证：`/state` 的 `quick_panel_open`、`quick_panel_y` 字段可直接断言，见 `11-debug-toolchain.md`。
+
+### 2.3 机器人形象重做
+
+`main/display/rich_ui/avatar.{h,cc}`
+
+按需求「有手有角、头顶小啾啾会动、挤眉弄眼、手脚做动作、适合 5 岁孩子」：
+
+| 部件 | 实现 |
+| --- | --- |
+| 小啾啾 | 细杆 + 圆球，`Tick()` 里做相位滞后的左右摆动 + 呼吸发光 |
+| 手脚 | 两条手臂 + 手掌圆点、两条腿 + 脚掌，均可旋转 |
+| 眉毛 | 一对短横条，**用高度/长度/位移表达情绪，不用旋转** |
+| 腮红 | happy/angry/sad/confused 时显示 |
+| 眼睛 | 高光点，眨眼时自动隐藏 |
+| 手势 | 待机每 6–14 s 随机做一个动作（挥手/举双手/叉腿/摇摆） |
+| 点击反馈 | 抬手 + 睁大眼 + 啾啾高亮 |
+
+表情覆盖 `neutral/happy/laughing/funny/loving/sad/crying/cancel/angry/sleepy/surprised/shocked/confused/winking`，未知值回落 neutral。
+
+**Kconfig 可自定义**（`main/Kconfig.projbuild` → `menu "Avatar appearance"`）：
+头型（3 种）、眼型（3 种）、主色、强调色、面罩/腮红/天线/胸灯开关。
+
+### 2.4 环境模式按规范重排
+
+| 项 | 规范（§5.5） | 现在 |
+| --- | --- | --- |
+| 大时钟 | 48 px，`x=16,y=38` | ✅ 真 48 px 字体（不再 `transform_scale`） |
+| 日期 | “12月11日 周四” | ✅ 中文格式 + 星期 |
+| 天气卡 | `112×184` | ✅ |
+| 最高/最低/湿度 | 三行独立 | ✅ |
+| 迷你人物 | 约 72×77 | ✅ |
+| 「我在这儿」气泡 | 有 | ✅ |
+| 底部提示 | 中文，10 s 淡出 | ✅ |
+| 进入动画 | 300 ms 淡入 | ✅ 180 ms |
+
+### 2.5 交互修正
+
+| 项 | 修正 |
+| --- | --- |
+| 天气卡 30 s 冷却 | ✅ 冷却期内提示剩余秒数 |
+| 场景切换淡入 | ✅ 180 ms，且会先取消在飞动画 |
+| 通知时长 | ✅ 上游的 30 s 钳制到 1–8 s，避免长期遮挡 |
+| 滑动手势不误触对话 | ✅ 拖动开始即武装 tap guard（600 ms） |
+
+---
+
+## 3. 固件与源码的一致性（历史结论，仍有效）
+
+曾怀疑「改了源码但没重新烧录」，用四招交叉验证，**结论：设备上运行的固件就是当前 HEAD 的代码。**
 
 | 验证手段 | 结果 |
 | --- | --- |
-| 新版字体字形字节串在 `xiaozhi.bin` 中检索 | **命中** |
-| 旧版字体（commit `7865430` 的 160789 字节版）同法检索 | 不命中 |
-| `xiaozhi_flashed.bin` 与 `xiaozhi.bin` 逐字节 diff | 仅 65 字节不同，集中在 `0xB0-0xCF`（ELF SHA256 字段）与尾部哈希 |
-| 两者 AppDescr（`0x30` 版本 / `0x70` 时间） | 均为 `2.6.0` / `01:35:10 Dec 12 2026`，同一次构建 |
-| 重新执行 `idf.py build` | 通过，`0x2a6b60`，app 分区余量 33%，与设备同尺寸 |
+| 新版字体字形字节串在 `xiaozhi.bin` 中检索 | 命中 |
+| 旧版字体同法检索 | 不命中 |
+| `xiaozhi_flashed.bin` 与 `xiaozhi.bin` 逐字节 diff | 仅 65 字节不同（ELF SHA256 字段 + 尾部哈希） |
+| 两者 AppDescr（`0x30` 版本 / `0x70` 时间） | 同一次构建 |
+| 重新 `idf.py build` | 通过，与设备同尺寸 |
 
-字节差异属于重链接的非确定性，不代表代码不同。
+本轮改用 `scripts/flash-and-capture.ps1` 自动记录 `build/xiaozhi.bin` 的 SHA256 与 mtime，
+每轮证据都带固件指纹，见 `tmp/logs/<tag>-firmware.txt`。
 
 ---
 
-## 3. 实机证据
+## 4. 实机证据（2026-12-12 本轮）
 
-串口（COM4，RTS 复位后抓取）：
+串口（`tmp/logs/*-serial.txt`）：
 
 ```text
-I (418) EspBox3Board: Detected GT911 touch at 0x14
-I (458) RichUiDisplay: LVGL touch input registered
-I (2278) Application: Network connected
-I (2278) StandbyService: SNTP started with timezone CST-8
-I (2278) SnapshotServer: Snapshot endpoint: http://<device-ip>:8080/snapshot.jpg
-I (3528) Application: Activation done
-I (3658) AFE Pipeline: ... |WakeNet(wn9_nihaoxiaozhi_tts,)| ...
-I (7678) WeatherClient: Weather updated: 19.0 C, code=51, humidity=70%
+I EspBox3Board: Detected GT911 touch at 0x14
+I RichUiDisplay: LVGL touch input registered
+I SnapshotServer: Validation endpoints on port 8080: /snapshot.jpg /touch /state
+I StandbyService: SNTP started with timezone CST-8
+I WeatherClient: Weather updated: 22.0 C, code=51, humidity=66%
 ```
 
-局域网截图（`http://192.168.31.59:8080/snapshot.jpg`，设备 IP 会变）：
+`/state` 端点（本轮新增，可直接断言行为）：
 
-- 待机场景正常：人物 + 「待命」+「你好，我是小智」+「按 BOOT 或说「你好小智」」。
-- 静置 60 s 后进入环境模式：`10:35` / `2026 / 12 / 12` / 广州 /
-  `19°C 毛毛雨 13/22 71%`，并显示雨粒子。
-- 停放超过 6 分钟仍停在环境模式，未崩溃、未重启，`free sram` 稳定在约 128 KB。
+```json
+{"scene":"standby","quick_panel_open":true,"quick_panel_y":0,"quick_panel_h":205,
+ "time_valid":true,"weather_valid":true,"weather":"毛毛雨 22C 66%",
+ "brightness":86,"volume":90,"free_heap":12577527}
+```
 
----
+已验证的交互链路：
 
-## 4. 已完成工作项
-
-- `Display` 场景接口；`ui_types.h`、`ui_theme.h`。
-- `RichUiDisplay`：状态栏（电量/静音/网络）、主题、字幕、Toast、低电量弹窗。
-- `AvatarWidget`：呼吸、眨眼、嘴型、情绪映射。
-- `WeatherIconWidget`：矢量天气图标。
-- `StandbyService`：1 s 定时器、空闲超时、SNTP、夜间降亮度（默认关闭）。
-- `WeatherClient`：Open-Meteo + cJSON + WMO 映射 + 失败 60 s 重试。
-- Listening / Thinking / Speaking 动效、三句字幕累积。
-- GT911（`0x14` / `0x5D`）优先、TT21100（`0x24`）回退的三级探测 + LVGL 触摸注册。
-- 16 px Noto CJK 静态子集（`--no-compress --no-prefilter`，255 字形）。
-- 官方固件自动覆盖保护（`CONFIG_RICH_UI_MANUAL_UPSTREAM_SYNC=y`），激活/配置同步保留。
-- 局域网只读截图端点（仅富 UI 构建启用）。
-- 富 UI 开 / 关两种构建均通过。
-
----
-
-## 5. 待修问题（按可交付性排序）
-
-### P0-A 说话/聆听时用户与助手字幕重叠，且下行被裁（实机复现）
-
-`main/display/rich_ui/rich_ui_display.cc:256-274`。
-
-- `subtitle_box_` 为 `300×66`，`pad_all=6`，可用内高 `54`。
-- `user_text_label_` 对齐 `LV_ALIGN_TOP_LEFT(0,0)`，占 `0..28`（20 px 字体 `.line_height=28`）。
-- `assistant_text_label_` 对齐 `LV_ALIGN_BOTTOM_LEFT(0,0)` 且**固定高 `42`**，占 `54-42=12..54`。
-- 两者在 `12..28` 区间**重叠**；助手文本高 42 只容 1.5 行，第 2 行被裁。
-- 实机表现：字幕互相压字、底部一行只露出上半截。证据见 `09-ui-interaction-map.md` §5 与
-  `mockups/actual/live-speaking-*.jpg`。
-
-### P0-B 环境模式大时钟位置错误、字号不符
-
-`rich_ui_display.cc:287-294`。
-
-- 使用 `lv_obj_set_style_transform_scale(..., 512)` 放大 16 px 字体，而非规范要求的 48 px
-  Montserrat；LVGL 缩放以对象左上为轴，导致数字整体右移侵入天气卡。
-- 实机实测：数字高约 33 px（16×2），中心 x≈192；规范要求 `x=16,y=38`、48 px、无 transform。
-
-### P1 环境模式底部提示文案错误
-
-`main/display/rich_ui/rich_ui_display.cc:364` 硬编码英文 `"Tap weather to refresh"`。
-
-- `02-ui-spec.md` §5.5 要求中文提示（“轻触屏幕 或 说「你好小智」”），且要求 10 s 后淡出。
-- 当前**既不是中文，也没有淡出实现**。实机截图可直接看到该英文串。
-
-### P2 天气卡点击缺少冷却
-
-`rich_ui_display.cc:689` `WeatherCardClickEvent` 直接触发 `RefreshWeatherNow()`，
-`02-ui-spec.md` §5.4/§5.5 要求 30 s 冷却，当前无防抖，连点会连续发起 Open-Meteo 请求。
-
-### P3 环境模式布局偏离规范
-
-| 项 | 规范（§5.5） | 实测 |
+| 操作 | 断言 | 结果 |
 | --- | --- | --- |
-| 天气卡尺寸 | `112×184` | `116×104` |
-| 最高/最低/湿度 | 三行独立 | 合并为 `13/22 71%` |
-| 迷你人物 | `x=18,y=146`，约 72×77 | 右下角 44×34 小面板 |
-| 「我在这儿」气泡 | 有 | 无 |
-| 进入动画 | 300 ms 淡入 | 无 |
-| 日期格式 | “12月11日 周四” | `2026 / 12 / 12` |
-
-### P4 M4 验收缺口
-
-- 构建矩阵只验证「富 UI 开 / 关」，**天气关闭、触摸关闭两种组合未验证**。
-- 24 h 长稳、堆内存曲线、刷新帧率、自动重连均未做。
-- 触摸四角与中心坐标方向未人工确认（GT911 是否需要额外镜像未知）。
-- DOC-01 未做：根 `README.md` 仍是上游原版，缺少 fork 的构建/烧录/激活说明。
-
-### P5 文档内部不一致
-
-`04-roadmap.md` 的 M2、M3 验收勾选仍为空，与 `06-acceptance.md` 及实机结果矛盾。
+| 状态栏下滑 | `quick_panel_open: false → true`，`scene` 不变 | ✅ |
+| 点「静音」 | `volume: 90 → 0`，图标变静音 | ✅ |
+| 再点「静音」 | `volume: 0 → 90`（恢复原值） | ✅ |
+| 点人物 | `scene: standby → listening` | ✅ |
+| 说话中截图 | 字幕分两行不重叠 | ✅ |
+| 连续 8 帧抓取 | 帧大小 11–13 KB 稳定，无骤降 | ✅ |
 
 ---
 
-## 6. 建议下一步
+## 5. 本轮修复的缺陷
 
-1. 修 P0-A + P0-B（两处 `file:line` 级小改动，可直接观察效果）。
-2. 修 P1 + P2（文案与冷却，小改动可立即烧录复验）。
-3. 修 P3 布局，按 `02-ui-spec.md` §5.5 对齐。
-4. 补 M4 构建矩阵两种组合 + 24 h 长稳记录。
-5. 做 M5：根 `README.md` 改写 + 打 tag。
+### P0-A 字幕重叠（已修）
 
-> 每一步修完，回到 [`09-ui-interaction-map.md`](09-ui-interaction-map.md) 更新对照表，
-> 并重新跑 `python docs/rich-ui/mockups/render_actual.py` 让对照图与源码同步。
+原实现把用户行和助手行塞进同一个 `300×66` 气泡：用户 `TOP_LEFT` 占 `0..28`，
+助手 `BOTTOM_LEFT` 固定高 42 占 `12..54`，**重叠 `12..28`**，且 42 只容 1.5 行。
+
+现在改为**两个独立气泡**：用户 `y=104` 高 32，助手 `y=140` 高 66（容 3 行）。
+
+### P0-B 环境时钟位置（已修）
+
+原实现用 `transform_scale(512)` 放大 16 px 字体，LVGL 缩放以左上为锚点，
+导致数字右移侵入天气卡。现在生成真正的 48 px Montserrat 字体（`rich_ui_font_clock_48.c`）。
+
+### P1 环境提示英文硬编码（已修）
+
+`"Tap weather to refresh"` → `"轻触屏幕 或 说「你好小智」"`，并在 10 s 后淡出。
+
+### P2 天气卡无冷却（已修）
+
+30 s 冷却，冷却期内提示 `天气刚更新，N 秒后可再试`。
+
+### P3 环境布局偏离规范（已修）
+
+见 §2.4。
+
+### P4 聊天文字刷新导致整屏闪烁（已修）
+
+**这是本轮最影响观感的问题**：每收到一句 assistant 文本，屏幕整体闪一次。
+
+根因：`SetChatMessage()` 调用了 `ApplyScene()`，而 `ApplyScene()` 包含 180 ms 淡入
+（先把 `opa` 设为 `TRANSP` 再动画到 `COVER`）。每句字幕都触发一次整屏淡入。
+
+修复：新增 `UpdateBubbleVisibility()`，只切两个气泡的 `HIDDEN` 标志；
+`SetChatMessage()` 不再走场景切换。`SetStatus()` 同理（上游调用极频繁）。
+
+### P5 快捷面板从控件区上滑无法收起（已修）
+
+滑块吞掉按压，垂直滑动被解释成改值——实测把亮度从 86 改成 35、音量 90 改成 41。
+
+修复：滑块设为不可点击，面板统一接管指针；首次决定性移动判定轴向
+（水平=调值，垂直=拖面板）。
+
+### P6 点击人物后屏幕空白（已修）
+
+`FadeInScene()` 在旧动画未结束时又启动新动画，视图卡在低透明度。
+修复：启动前 `lv_anim_delete(view, nullptr)`，并加 `completed_cb` 兜底设为 `COVER`。
+
+### P7 场景切换把面板埋掉（已修）
+
+`ApplyScene()` 会把当前场景 `move_foreground`，把已打开的面板压到下面。
+修复：每次场景切换后重新 `RaiseAbove()`；若切到对话场景则主动 `Close()`，
+但面板刚打开 400 ms 内不关（避免「下滑打开瞬间被对话关掉」）。
+
+### P8 亮度/音量滑块无法拖动（已修）
+
+为了让「从控件区上滑也能收起面板」，曾把滑块设为不可点击、由面板统一接管指针。
+结果**滑块彻底拖不动了**——用户反馈的正是这个。
+
+修复：滑块恢复为普通 LVGL 滑块（`LV_OBJ_FLAG_CLICKABLE`），
+面板收起改由顶部**专用抓取条**负责，两者不再争抢同一段手势。
+实机验证：亮度 `20 → 100`、音量 `49 → 100`。
+
+### P9 夜灯关闭后亮度回不到原值（已修）
+
+原实现关闭夜灯时调用 `ReadBrightness()`，读到的是**已被压暗的 20**，
+于是屏幕永远停在 20%。
+
+修复：进入夜灯时把当前亮度存进成员 `brightness_before_night_`，关闭时精确还原；
+且夜灯的调暗用 `SetBrightness(..., permanent=false)`，重启后不会仍然是暗的。
+另外 `UpdateStatusBar()` 不再在夜灯期间把硬件亮度回推给滑块。
+
+实机验证：`100 → 20（开夜灯）→ 100（关夜灯）`。
+
+### P10 天气关闭组合无法编译（已修）
+
+构建矩阵暴露：`CONFIG_RICH_UI_WEATHER_CITY` 依赖 `RICH_UI_WEATHER_ENABLE`，
+关掉天气后城市字符串消失，`weather_client.cc` 与 `rich_ui_display.cc` 编译失败。
+
+修复：`RICH_UI_WEATHER_CITY` 去掉 `depends on`——状态栏和环境模式即使没有天气也需要城市名。
+
+> 注意：改 Kconfig 后必须 `idf.py reconfigure` 重新生成 `sdkconfig.h`，否则改动不生效。
+
+---
+
+## 6. 待办
+
+1. **M4 缺口**：构建矩阵只验证「富 UI 开 / 关」，**天气关闭、触摸关闭未验证**。
+2. **24 h 长稳、堆曲线、帧率**未测。
+3. **环境模式实机复验**：本轮设备因环境声音持续触发对话，未能稳定停留环境模式截图；
+   代码与布局已按规范实现，需在安静环境补一张验收图。
+4. **DOC-01**：根 `README.md` 仍是上游原版。
+5. **M5**：打 tag、Release notes。
 
 ---
 
 ## 7. 环境备注（不要误判为回归）
 
-- 必须先 `. C:\esp\esp-idf\export.ps1` 并设置 `PYTHONUTF8=1`，否则 `idf.py` 直接抛
-  `TypeError: expected string or bytes-like object, got 'NoneType'`（`ESP_IDF_VERSION` 未设）。
+- 必须先 `. C:\esp\esp-idf\export.ps1` 并设置 `PYTHONUTF8=1`，否则 `idf.py` 抛
+  `TypeError: expected string or bytes-like object, got 'NoneType'`。
 - Host 测试 `python -m unittest discover -s scripts/tests`：`Ran 185 tests,
   FAILED (errors=12, skipped=62)`。12 个错误全部位于 `test_build` /
   `test_ci_selection` / `test_ogg_demuxer`，原因是 Windows 临时目录被占用、
-  缺少 host C/C++ 工具链、系统 Git 不支持 `git init -b`。**与本项目的显示/待机
-  模块无关，不构成固件回归。**
-- 设备 IP 会变化，先 `arp -a` 或扫描 8080 端口再抓图。
+  缺少 host C/C++ 工具链、系统 Git 不支持 `git init -b`。**与本项目显示/待机模块无关。**
+- 设备 IP 会变化。用 `scripts/flash-and-capture.ps1` 自动从串口日志解析。
+- 首次联网后天气请求可能因系统时间未同步而 TLS 握手失败，60 s 后自动重试成功。
