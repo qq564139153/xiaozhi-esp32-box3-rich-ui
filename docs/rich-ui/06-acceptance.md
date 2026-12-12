@@ -75,9 +75,11 @@ WeatherClient: Weather updated: 13.7 C, code=51, humidity=84%
 ## 测试说明
 
 `python -m unittest discover -s scripts/tests -v` 共运行 185 项。当前 Windows
-环境出现 11 项基础设施错误，原因是临时目录文件被占用、缺少项目使用的 host
+环境出现 12 项基础设施错误，原因是临时目录文件被占用、缺少项目使用的 host
 C/C++ 工具链，以及系统 Git 不支持测试所需的 `git init -b` 用法；这些错误与本
 次显示/待机模块无关。针对 BOX-3 的富 UI 开、关两条 ESP-IDF 实机构建均通过。
+
+错误全部位于 `test_build` / `test_ci_selection` / `test_ogg_demuxer`。
 
 ## 待实机验收
 
@@ -86,3 +88,23 @@ C/C++ 工具链，以及系统 Git 不支持测试所需的 `git init -b` 用法
 - Listening/Thinking/Speaking 环与声波柱目视检查。
 - 雨雪粒子仅在对应天气显示。
 - 连续 24 小时运行、堆内存曲线、刷新帧率和自动重连。
+
+## 2026-12-12 11:00 复验补充
+
+对 `HEAD=54e10fa` 重新审计，确认设备固件与当前源码一致（详见
+[`08-progress.md`](08-progress.md) §2）：
+
+- 重新 `idf.py build` 通过，`0x2a6b60`，余量 33%，与设备上运行的固件同尺寸。
+- `xiaozhi_flashed.bin` 与 `xiaozhi.bin` 仅 65 字节不同（ELF SHA256 字段 + 尾部哈希），
+  AppDescr 版本与构建时间一致 → 同一次构建。
+- 串口：`GT911 touch at 0x14`、`SNTP timezone CST-8`、`Activation done`、
+  `Weather updated: 19.0 C, code=51, humidity=70%`、截图端点启动正常。
+- 截图：待机场景与 60 s 后的环境模式均正常，雨粒子显示正确；停放 6 分钟以上无重启，
+  `free sram` 稳定在约 128 KB。
+
+同时确认的遗漏（待修）：
+
+- 环境模式底部提示仍是英文硬编码 `"Tap weather to refresh"`，且未实现 10 s 淡出。
+- 天气卡点击无 30 s 冷却。
+- 环境模式布局与 `02-ui-spec.md` §5.5 存在差异（天气卡尺寸、最高/最低/湿度分行、
+  迷你人物、「我在这儿」气泡、300 ms 淡入、日期格式）。

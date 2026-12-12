@@ -11,6 +11,7 @@
 | [05-implementation-brief.md](05-implementation-brief.md) | **给 Codex / 实现方的任务说明（入口）** | 可执行 |
 | [06-acceptance.md](06-acceptance.md) | 构建、烧录、实机日志和待验收项 | 持续更新 |
 | [07-session-retrospective.md](07-session-retrospective.md) | 整个改造会话的成功、失败与可复用经验 | 已完成 |
+| [08-progress.md](08-progress.md) | **进度台账（唯一进度事实来源）** | 2026-12-12 审计 |
 | [mockups/ui-scenes.png](mockups/ui-scenes.png) | 6 个核心场景的视觉草图（Pillow 生成） | 参考 |
 
 ![UI scenes](mockups/ui-scenes.png)
@@ -25,13 +26,15 @@
 
 ## 当前实现进度
 
+> 详细台账见 [`08-progress.md`](08-progress.md)（含固件一致性验证与待修问题清单）。
+
 - M0 文档基线完成。
 - M1 已落地 `Display` 场景接口、`RichUiDisplay` 骨架、状态栏电池/静音/网络逻辑、Application 状态映射、Kconfig/CMake 和 BOX-3 条件实例化。
 - M2 已落地 SNTP/广州 Open-Meteo 天气、60 秒环境模式、人物呼吸/眨眼和矢量天气图标；实机时间、天气和官方服务验证通过。
 - M3 已落地 Listening/Thinking/Speaking 动效、三句字幕缓存、GT911/TT21100 自动探测、LVGL 触摸输入和环境模式点击退出。
-- M4 已加入 16 px Noto CJK 静态子集、官方固件自动覆盖保护和富 UI 开/关构建矩阵。
+- M4 已加入 16 px Noto CJK 静态子集、官方固件自动覆盖保护和富 UI 开/关构建矩阵；**24 h 长稳、帧率、天气/触摸关闭两种构建组合尚未验证**。
+- 环境模式底部提示仍为英文硬编码、天气卡无 30 s 冷却、环境模式布局偏离 §5.5 —— 详见 `08-progress.md` §5。
 - 最新富 UI 固件应用大小 `0x2A6B60`，应用分区余量 33%；实机 GT911、语音全链路、官方 OTA/MQTT、天气请求和局域网截图均通过。
-- 仍待完成：触摸坐标方向的逐角点人工确认、24 小时稳定性、内存/刷新性能长测，以及设备重新接回后的最终视觉验收。
 
 ## 基线
 
