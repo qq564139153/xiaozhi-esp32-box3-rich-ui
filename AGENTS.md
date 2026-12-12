@@ -35,6 +35,24 @@ offsets `0x30`/`0x70` does, so it belongs in a skill.
 Always update `08-progress.md` when work advances, and fix stale checkboxes in
 `04-roadmap.md` at the same time so plan and reality do not diverge.
 
+### Capture and retain by default
+
+At the end of every conversation and every task, capture as much as is genuinely
+reusable, and keep artifacts as files rather than discarding them:
+
+- Distill project experience (defects, root causes, failed approaches, verification
+  methods) and project skills (repeatable procedures, diagnostic trees, scripts)
+  whenever any exist. Prefer capturing over skipping; "no new knowledge" is only
+  valid after checking all six triggers.
+- Keep files that support a conclusion or may be reused: captured logs, screenshots,
+  intermediate renders, helper scripts, measurement data. Store them under `tmp/`
+  (or promote them to `docs/` / `scripts/` when they have lasting value) instead of
+  deleting them.
+- Delete only scratch files that are clearly redundant, regenerable in seconds, or
+  no longer support any conclusion, and never delete files that belong to the user.
+- Project-specific skills go in the repository's `.cursor/skills/`; cross-project
+  skills go in the Knowledge Hub. Do not duplicate between them.
+
 ### Where scratch files belong
 
 Keep every temporary artifact inside this repository under `tmp/` (already
