@@ -13,8 +13,9 @@
 | [07-session-retrospective.md](07-session-retrospective.md) | 整个改造会话的成功、失败与可复用经验 | 已完成 |
 | [08-progress.md](08-progress.md) | **进度台账（唯一进度事实来源）** | 2026-12-12 审计 |
 | [09-ui-interaction-map.md](09-ui-interaction-map.md) | **UI 思维导图：目标 / 实机 / 差距对照** | 2026-12-12 建立 |
-| [11-debug-toolchain.md](11-debug-toolchain.md) | **真机调试工具链：烧录取证、手势注入、`/state` 端点** | 2026-12-12 建立 |
+| [11-debug-toolchain.md](11-debug-toolchain.md) | **真机调试工具链：烧录取证、手势注入、`/state` `/adc` `/notify` 端点** | 2026-12-12 建立 |
 | [12-open-source-references.md](12-open-source-references.md) | 第三方开源 UI 项目调研笔记（外部参考，非事实来源） | 2026-12-12 入库 |
+| [13-hardware-and-base.md](13-hardware-and-base.md) | **硬件与扩展底座**：型号、引脚、I2C 扫描结果、电池实测结论 | 2026-12-12 建立 |
 | [mockups/ui-scenes.png](mockups/ui-scenes.png) | 6 个核心场景的**目标**视觉草图（Pillow 生成） | 参考 |
 | [mockups/ui-target-vs-actual.png](mockups/ui-target-vs-actual.png) | **目标 / 代码实际 / 实机截图** 三列对照 | 2026-12-12 建立 |
 

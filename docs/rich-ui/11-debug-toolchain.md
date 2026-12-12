@@ -75,13 +75,21 @@ pwsh -File scripts/flash-and-capture.ps1 -NoFlash -Frames 2 -Tag recheck
 pwsh -File scripts/flash-and-capture.ps1 -Ip 192.168.31.59 -NoFlash
 ```
 
-## 2. 设备侧的两个验证端点
+## 2. 设备侧的验证端点
 
-两个端点都**只在富 UI 构建里编译**，实现见 [`main/standby/snapshot_server.cc`](../../main/standby/snapshot_server.cc)。
+全部端点**只在富 UI 构建里编译**，实现见 [`main/standby/snapshot_server.cc`](../../main/standby/snapshot_server.cc)。
+
+| 端点 | 用途 |
+| --- | --- |
+| `GET /snapshot.jpg` | 当前帧缓冲 JPEG，判断布局的唯一可靠来源 |
+| `POST /touch` | 注入手势，走真实 LVGL 输入路径 |
+| `GET /state` | UI 状态 JSON，把「看起来对不对」变成可断言的值 |
+| `GET /adc` | 候选 ADC 引脚毫伏值，用于实证定位电池分压 |
+| `GET /notify` | 用喇叭叫人（见上一节） |
 
 ### `GET /snapshot.jpg`
 
-返回当前帧缓冲的 JPEG。这是判断布局的唯一可靠来源——代码坐标对了不代表屏幕上对了（字体行高、LVGL 缩放、层级都会改变结果）。
+返回当前帧缓冲的 JPEG。代码坐标对了不代表屏幕上对了（字体行高、LVGL 缩放、层级都会改变结果）。
 
 ### `POST /touch` —— 手势注入
 
@@ -108,19 +116,30 @@ pwsh -File scripts/flash-and-capture.ps1 -Ip 192.168.31.59 -NoFlash
   "quick_panel_open": true,
   "quick_panel_y": 0,
   "quick_panel_h": 205,
+  "avatar_head": [19,18,104,93],
+  "pulse_ring": [14,13,114,103],
+  "pulse_ring_radius": 32,
   "time_valid": true,
   "weather_valid": true,
   "weather": "毛毛雨 22C 65%",
   "emotion": "laughing",
-  "user_text": "给我讲个笑话吧。",
-  "assistant_text": "好哒，\n我给你讲个笑话吧！",
   "brightness": 86,
   "volume": 90,
   "free_heap": 12577527
 }
 ```
 
-`quick_panel_y` 这类几何字段是**专门为定位布局缺陷加的**：截图只能看出「面板位置不对」，`y` 能直接告出是拖动映射错了还是吸附判定错了。
+几何字段是**专门为定位布局缺陷加的**：截图只能看出「框是歪的」，
+`avatar_head` 与 `pulse_ring` 的中心一算就知道差几像素（实测两者都是 `(71, 64.5)`）。
+
+### `GET /adc` —— 电池分压探测
+
+```json
+{"adc":"GPIO1=657,GPIO3=1225"}
+```
+
+用法：**拔电池读一次、装电池读一次，差值明显的引脚就是分压脚**。
+本项目实测两者无差异，结论见 [`13-hardware-and-base.md`](13-hardware-and-base.md) §2.2。
 
 ## 3. 手势脚本
 
